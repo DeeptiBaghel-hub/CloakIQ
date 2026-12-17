@@ -17,13 +17,13 @@ def _words(text: str) -> set[str]:
     }
 
 
+_GREETING = re.compile(r"^\s*(hi|hello|hey|thanks|thank you)\b", re.IGNORECASE)
+
+
 def build_demo_chains() -> Chains:
     def route(question: str) -> RouteDecision:
-        return RouteDecision(
-            route="direct"
-            if question.lower().strip().startswith(("hi", "hello", "thanks"))
-            else "retrieve"
-        )
+        # Whole words only: "Hiring process" or "History of ..." are real questions, not greetings.
+        return RouteDecision(route="direct" if _GREETING.match(question) else "retrieve")
 
     def grade(question: str, documents: list[Document]) -> DocGrades:
         question_words = _words(question)
@@ -35,7 +35,7 @@ def build_demo_chains() -> Chains:
             ]
         )
 
-    def rewrite(question: str, previous: list[str]) -> RewrittenQuery:
+    def rewrite(question: str, previous: str) -> RewrittenQuery:
         return RewrittenQuery(query=f"{question} company policy")
 
     def generate(question: str, documents: list[Document], feedback: str | None) -> str:

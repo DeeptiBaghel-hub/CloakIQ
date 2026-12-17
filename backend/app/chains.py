@@ -1,6 +1,7 @@
 """The LLM calls the agent makes, each as a small, separately testable function."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Callable, Literal
 
@@ -82,11 +83,20 @@ DIRECT_PROMPT = ChatPromptTemplate.from_messages([
 ])
 
 
+_WRAPPER_TAG = re.compile(r"<(/?\s*document)", re.IGNORECASE)
+
+
+def _neutralise(text: str) -> str:
+    """Stop text from a file forging or closing our <document> wrapper (it would then look like instructions)."""
+    return _WRAPPER_TAG.sub(lambda m: "<\u200b" + m.group(1), text)
+
+
 def format_documents(docs: list[Document]) -> str:
-    return "\n\n".join(
-        f'<document id="{i}" title="{d.metadata.get("title", "")}">\n{d.page_content}\n</document>'
-        for i, d in enumerate(docs, start=1)
-    )
+    parts = []
+    for i, d in enumerate(docs, start=1):
+        title = _neutralise(str(d.metadata.get("title", ""))).replace('"', "'")
+        parts.append(f'<document id="{i}" title="{title}">\n{_neutralise(d.page_content)}\n</document>')
+    return "\n\n".join(parts)
 
 
 @dataclass

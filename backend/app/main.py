@@ -7,7 +7,8 @@ import re
 import secrets
 import time
 import uuid
-from collections import defaultdict, deque
+from collections import deque
+from dataclasses import replace
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -63,6 +64,9 @@ def create_app(settings: Settings | None = None, *, chains: Chains | None = None
 
         chains = chains or build_demo_chains()
         embeddings = embeddings or HashingEmbeddings()
+        # The demo model works on offline hashing vectors; keep the index name in step with them so an
+        # EMBEDDINGS=openai setting can never point the demo at a collection of a different dimension.
+        settings = replace(settings, embeddings="hashing")
 
     db = open_database(settings)
     store, _ = ingest(
@@ -85,7 +89,12 @@ def create_app(settings: Settings | None = None, *, chains: Chains | None = None
     app = FastAPI(title="Clearance", docs_url=None, redoc_url=None)
     app.state.db, app.state.graph, app.state.retriever, app.state.store = db, graph, retriever, store
 
-    failures: dict[str, deque] = defaultdict(deque)  # failed sign-ins per email, last 15 minutes
+    failures: dict[str, deque] = {}  # failed sign-ins per email, last 15 minutes (only emails that failed)
+
+    def prune_failures() -> None:
+        cutoff = time.time() - 900
+        for key in [k for k, w in failures.items() if not w or w[-1] < cutoff]:
+            del failures[key]
 
     def current_user(request: Request) -> Principal:
         token = request.cookies.get(COOKIE_NAME)
@@ -192,7 +201,6 @@ def create_app(settings: Settings | None = None, *, chains: Chains | None = None
             path="/",
         )
         return {"ok": True}
-        return {"ok": True}
 
     def uploaded_documents(principal: Principal) -> list[dict]:
         return [
@@ -261,14 +269,17 @@ def create_app(settings: Settings | None = None, *, chains: Chains | None = None
     @app.post("/api/auth/login")
     def login(body: LoginBody, response: Response):
         email = body.email.strip().lower()
-        window = failures[email]
-        while window and window[0] < time.time() - 900:
-            window.popleft()
-        if len(window) >= 10:
-            raise HTTPException(status_code=429, detail="Too many failed sign-ins. Try again in a few minutes.")
+        window = failures.get(email)
+        if window is not None:
+            while window and window[0] < time.time() - 900:
+                window.popleft()
+            if len(window) >= 10:
+                raise HTTPException(status_code=429, detail="Too many failed sign-ins. Try again in a few minutes.")
         row = db.get_user(email)
         if not verify_password(body.password, row["password_hash"] if row else None):
-            window.append(time.time())
+            if len(failures) > 1000:
+                prune_failures()  # keep memory bounded when many different emails are tried
+            failures.setdefault(email, deque()).append(time.time())
             raise HTTPException(status_code=401, detail="Incorrect email or password.")
         failures.pop(email, None)
         response.set_cookie(COOKIE_NAME, create_token(email, settings.jwt_secret, row["session_version"]),

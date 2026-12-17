@@ -263,3 +263,13 @@ def test_audit_log_is_scoped_to_the_admins_own_company(make_client):
 
 def test_every_response_is_marked_no_store(client):
     assert client.get("/api/health").headers["cache-control"] == "no-store"
+
+
+def test_failed_sign_ins_for_other_emails_never_lock_out_a_real_account(client):
+    for i in range(15):
+        assert login(client, f"nobody{i}@acme.test", "wrong").status_code == 401
+    assert login(client, "alice@acme.test").status_code == 200
+    for _ in range(10):
+        assert login(client, "alice@acme.test", "wrong").status_code == 401
+    assert login(client, "alice@acme.test").status_code == 429
+    assert login(client, "ada@acme.test").status_code == 200  # a different account is unaffected
