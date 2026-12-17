@@ -1,7 +1,7 @@
+import { messageFrom, STARTING } from './errors.js';
 import { parseSSE } from './sse.js';
 
 const BASE = import.meta.env.VITE_API_URL || '/api';
-const STARTING = 'The server is starting up. Please try again in a moment.';
 
 let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => {
@@ -9,13 +9,6 @@ export const setUnauthorizedHandler = (fn) => {
 };
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
-
-// FastAPI sends {"detail": "..."} (or a list for validation errors).
-function messageFrom(body, status) {
-  if (typeof body?.detail === 'string') return body.detail;
-  if (Array.isArray(body?.detail)) return 'Please enter a question between 3 and 500 characters.';
-  return status >= 502 && status <= 504 ? STARTING : `Request failed (${status})`;
-}
 
 async function request(path, options = {}) {
   let res;

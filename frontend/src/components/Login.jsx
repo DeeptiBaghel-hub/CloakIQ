@@ -3,7 +3,10 @@ import { useAuth } from '../AuthContext.jsx';
 import { DEMO_ACCOUNTS, DEMO_PASSWORD } from '../constants.js';
 import ThemeToggle from './ThemeToggle.jsx';
 
-const SHOW_DEMO = import.meta.env.VITE_SHOW_DEMO_ACCOUNTS !== '0';
+// Demo accounts only exist when the backend seeds them (SEED_DEMO_USERS=1), so a production build hides
+// them unless VITE_SHOW_DEMO_ACCOUNTS=1 is set. `npm run dev` always shows them.
+const SHOW_DEMO = import.meta.env.DEV || import.meta.env.VITE_SHOW_DEMO_ACCOUNTS === '1';
+const DEMO_PW = import.meta.env.VITE_DEMO_PASSWORD || DEMO_PASSWORD;
 
 export default function Login() {
   const { login } = useAuth();
@@ -42,7 +45,7 @@ export default function Login() {
             <ul>
               {DEMO_ACCOUNTS.map(([addr, name, desc]) => (
                 <li key={addr}>
-                  <button type="button" className="textlink" onClick={() => { setEmail(addr); setPassword(DEMO_PASSWORD); }}>
+                  <button type="button" className="textlink" onClick={() => { setEmail(addr); setPassword(DEMO_PW); }}>
                     {name}
                   </button>
                   <span>{desc}</span>

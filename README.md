@@ -84,21 +84,22 @@ The loops are bounded, so the agent cannot run forever or spend unlimited tokens
 |---|---|---|
 | Permissions | For **every user x every document chunk** (96 combinations): never returns something they may not read, and never hides something they may. Tenant isolation, fail-closed cases, multi-chunk documents, a deliberately leaky store caught by the safety check | 15 |
 | Agent control flow | Routing, the rewrite loop, giving up after the limit, redrafting on failed fact-check, and that **no forbidden text is ever shown to any model** (with a control proving the check is not vacuous), plus the streaming service, audit trail and error logging | 16 |
-| API | Login, cookies, lockout, tampered/expired/`alg:none` tokens, SSE streaming, rate limit, admin-only audit scoped per company | 18 |
-| Prompts and security helpers | Chains wired correctly, document text treated as data, token and password handling | 12 |
+| API | Login, cookies, lockout (and that probing other emails never locks a real account), tampered/expired/`alg:none` tokens, SSE streaming, rate limit, admin-only audit scoped per company | 19 |
+| Prompts and security helpers | Chains wired correctly, document text treated as data (and unable to forge or close the `<document>` wrapper), token and password handling | 13 |
+| Demo mode | The scripted public-demo model routes real questions to retrieval (not just greetings) and stays on its offline embeddings | 13 |
 | Evals | Retrieval hit rate and zero-leak gate (used as a CI check) | 1 |
 | Onboarding | First-admin bootstrap validation and tenant creation | 2 |
 | Persistence | Neon ACL query safety, vector dimension validation, tenant-scoped document registry | 10 |
-| Frontend | Streaming parser edge cases (chunk boundaries, malformed events) | 5 |
+| Frontend | Streaming parser edge cases (chunk boundaries, malformed events) and readable API error messages | 9 |
 | Browser end-to-end | Real React app and real API in Chromium: sign in, ask, refusal, switching users, tenant isolation, audit log, dark mode, mobile (`e2e/journey.py`) | 26 checks |
 
-All 74 backend tests run **without an API key** using scripted stand-ins for the LLM. I also **mutation-tested** the suite: deliberately removing the department filter, the tenant filter, the fail-closed guard, and the audit tenant scope each made tests fail, so the tests do catch real permission bugs.
+All 89 backend tests run **without an API key** using scripted stand-ins for the LLM. I also **mutation-tested** the suite: deliberately removing the department filter, the tenant filter, the fail-closed guard, and the audit tenant scope each made tests fail, so the tests do catch real permission bugs.
 
 Run the retrieval and access-control eval yourself: `python -m evals.run_retrieval` (add `--embeddings openai` for real embeddings).
 
 ## Run it
 
-**Backend** (Python 3.11):
+**Backend** (Python 3.11 or 3.12; CI runs both):
 
 ```bash
 cd backend
@@ -116,7 +117,7 @@ npm install
 npm run dev              # http://localhost:5173 (proxies /api to port 8000)
 ```
 
-**Demo accounts** (password `demo-pass-2027`; set `SEED_DEMO_USERS=0` for a real deployment):
+**Demo accounts** (password `demo-pass-2027`; set `SEED_DEMO_USERS=0` for a real deployment). `npm run dev` shows them on the sign-in page; a production build hides them unless you build with `VITE_SHOW_DEMO_ACCOUNTS=1` (and `VITE_DEMO_PASSWORD=<your DEMO_PASSWORD>` if you changed the password):
 
 | Account | Company | Role | Can read |
 |---|---|---|---|
@@ -165,7 +166,7 @@ The checked-in Render blueprint defaults to `SEED_DEMO_USERS=0` and does not cre
 2. Copy the **pooled** Neon connection string and add it as `DATABASE_URL` in the Render service's environment. Keep it secret; do not commit it or put it in Vercel. Render's free filesystem is ephemeral, so the app switches to Neon for users, audit records, uploaded document text, and vectors when this variable is set.
 3. Keep `EMBEDDINGS=hashing` and `VECTOR_DIMENSIONS=1024` for a no-model-cost portfolio demo. For `text-embedding-3-small`, use `EMBEDDINGS=openai`, set `OPENAI_API_KEY` on Render, and use `VECTOR_DIMENSIONS=1536`; model API usage is billed separately.
 4. Deploy the backend with [render.yaml](render.yaml), then replace `YOUR-RENDER-SERVICE.onrender.com` in [frontend/vercel.json](frontend/vercel.json) with the actual Render hostname. (The root-level [vercel.json](vercel.json) is also kept in sync for deployments configured with the repository root.)
-5. Import the repository into Vercel as a React/Vite project with `frontend` as the root directory. Keep `/api` relative so the Vercel rewrite sends requests to Render.
+5. Import the repository into Vercel as a React/Vite project with `frontend` as the root directory. Keep `/api` relative so the Vercel rewrite sends requests to Render. For a public demo with seeded accounts, also set `VITE_SHOW_DEMO_ACCOUNTS=1` (and `VITE_DEMO_PASSWORD` if you changed `DEMO_PASSWORD`) in Vercel so the sign-in page lists them; leave both unset for a real deployment.
 
 Neon's free database is suitable for a small demo, not a production company workload: it can scale to zero after inactivity and has no uptime SLA or free automated backups. Render's free API also sleeps and loses local files on restarts; Neon preserves the application data. Do not upload sensitive company data to a public demo.
 
@@ -186,7 +187,7 @@ Never add `OPENAI_API_KEY` to a Vite variable or commit a `.env` file. Vite vari
 backend/app/       config, security (roles -> departments), db/neon (users + audit + pgvector), ingest, retriever,
                    chains (LLM calls), graph (LangGraph agent), service (streaming + audit), main (API)
 backend/data/      fictional documents: <company>/<name>.md with title + department front matter
-backend/tests/     74 tests, no API key needed
+backend/tests/     89 tests, no API key needed
 backend/evals/     retrieval + access-control eval
 frontend/          React + Vite (live trace, citations, clearance panel, audit view, dark mode)
 e2e/journey.py     browser end-to-end test
@@ -209,7 +210,7 @@ Conversation memory with a LangGraph checkpointer Â· per-document access lists Â
 
 - Built a **permission-aware agentic RAG** system with **LangGraph**: a self-correcting agent that routes, retrieves, grades relevance, rewrites failed queries, drafts cited answers and fact-checks them, with bounded retry loops.
 - Enforced **multi-tenant, role-based access inside Chroma and pgvector searches** with fail-closed filters and an independent safety check, so unauthorised documents never reach the LLM; added a tenant-scoped **audit log**.
-- Wrote **74 automated backend tests plus a retrieval eval harness** (including user/document leak tests and Neon SQL ACL checks) that run in CI without model API keys.
+- Wrote **89 automated backend tests plus a retrieval eval harness** (including user/document leak tests and Neon SQL ACL checks) that run in CI without model API keys.
 - Built a **FastAPI + React** app with streaming (SSE) agent traces, cookie-based JWT auth with account lockout, and 26 browser end-to-end checks.
 
 ## Interview talking points

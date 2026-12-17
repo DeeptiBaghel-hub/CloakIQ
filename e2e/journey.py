@@ -3,7 +3,7 @@
 Start the stack, then run this file (needs: pip install playwright && playwright install chromium):
 
     cd backend  && uvicorn e2e_server:app --app-dir tests --port 8000
-    cd frontend && npm run build && npx vite preview --port 4174
+    cd frontend && VITE_SHOW_DEMO_ACCOUNTS=1 npm run build && npx vite preview --port 4174
     python e2e/journey.py
 """
 import re

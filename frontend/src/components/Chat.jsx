@@ -79,7 +79,8 @@ export default function Chat() {
     }
   };
 
-  const examples = EXAMPLES[user.role] ?? [];
+  // The sample questions are about the fictional Acme/Globex documents, so real companies do not see them.
+  const examples = user.tenant in TENANT_LABEL ? EXAMPLES[user.role] ?? [] : [];
 
   return (
     <div className="page chat-page">
@@ -104,12 +105,16 @@ export default function Chat() {
 
         {turns.length === 0 && (
           <div className="examples-block">
-            <p className="examples-title">Try asking</p>
-            <ul className="examples">
-              {examples.filter(([, restricted]) => !restricted).map(([q]) => (
-                <li key={q}><button className="textlink" onClick={() => ask(q)}>{q}</button></li>
-              ))}
-            </ul>
+            {examples.length > 0 && (
+              <>
+                <p className="examples-title">Try asking</p>
+                <ul className="examples">
+                  {examples.filter(([, restricted]) => !restricted).map(([q]) => (
+                    <li key={q}><button className="textlink" onClick={() => ask(q)}>{q}</button></li>
+                  ))}
+                </ul>
+              </>
+            )}
             {examples.some(([, r]) => r) && (
               <>
                 <p className="examples-title">Outside your role (it should refuse)</p>
