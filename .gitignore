@@ -1,9 +1,31 @@
+# secrets
 .env
+.env.*
+!.env.example
+**/.env
+
+# python
 .venv/
-node_modules/
-dist/
+**/.venv/
+venv/
 __pycache__/
+*.pyc
 .pytest_cache/
+**/.pytest_cache/
+
+# node / build output
+node_modules/
+**/node_modules
+dist/
+**/dist
+
+# local runtime state
 .chroma/
 *.db
 /backend/uploads/
+
+# os / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
