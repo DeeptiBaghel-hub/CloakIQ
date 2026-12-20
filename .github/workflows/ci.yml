@@ -17,6 +17,8 @@ jobs:
         run: pytest -q
       - name: Retrieval and access-control eval report
         run: python -m evals.run_retrieval
+      - name: Whole-agent answer eval (scripted model; fails the build on any leak)
+        run: python -m evals.run_answers --mode demo
 
   frontend:
     runs-on: ubuntu-latest

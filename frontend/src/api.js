@@ -36,6 +36,16 @@ export const login = (email, password) =>
   request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
 export const logout = () => request('/auth/logout', { method: 'POST' });
 export const getMe = () => request('/auth/me');
+
+/** 'demo' when the server runs the scripted stand-in model, 'openai' for a real one, null if unknown. */
+export async function getLlmMode() {
+  try {
+    const res = await fetch(`${BASE}/ready`);
+    return res.ok ? (await res.json()).llmMode ?? null : null;
+  } catch {
+    return null;
+  }
+}
 export const getAudit = () => request('/audit?limit=100');
 export const getUsers = () => request('/users');
 export const createUser = (user) =>

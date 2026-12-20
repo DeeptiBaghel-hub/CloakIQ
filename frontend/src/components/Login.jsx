@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useAuth } from '../AuthContext.jsx';
 import { DEMO_ACCOUNTS, DEMO_PASSWORD } from '../constants.js';
+import ModeBanner from './ModeBanner.jsx';
 import ThemeToggle from './ThemeToggle.jsx';
 
 // Demo accounts only exist when the backend seeds them (SEED_DEMO_USERS=1), so a production build hides
@@ -59,6 +60,7 @@ export default function Login() {
 
       <section className="auth-panel">
         <ThemeToggle className="auth-theme" />
+        <ModeBanner />
         <form className="auth-form" onSubmit={submit}>
           <h2>Sign in</h2>
           <div className="field">

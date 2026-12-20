@@ -4,6 +4,7 @@ import Audit from './components/Audit.jsx';
 import Chat from './components/Chat.jsx';
 import ChangePassword from './components/ChangePassword.jsx';
 import Documents from './components/Documents.jsx';
+import ModeBanner from './components/ModeBanner.jsx';
 import Login from './components/Login.jsx';
 import Team from './components/Team.jsx';
 import ThemeToggle from './components/ThemeToggle.jsx';
@@ -71,6 +72,7 @@ export default function App() {
           <button className="textlink" onClick={logout}>Sign out</button>
         </div>
       </header>
+      <ModeBanner />
       <main>
         {page === 'audit' ? <Audit />
           : page === 'documents' ? <Documents />

@@ -5,6 +5,14 @@ export const DEPARTMENTS = [
   { key: 'finance', label: 'Finance' },
 ];
 
+// Which departments each role may read. Display only: the server enforces and re-validates every rule.
+export const ROLE_DEPARTMENTS = {
+  employee: ['general', 'engineering'],
+  hr: ['general', 'hr'],
+  finance: ['general', 'finance'],
+  admin: ['general', 'engineering', 'hr', 'finance'],
+};
+
 export const ROLE_LABEL = { employee: 'Employee', hr: 'HR', finance: 'Finance', admin: 'Admin' };
 export const TENANT_LABEL = { acme: 'Acme', globex: 'Globex' };
 

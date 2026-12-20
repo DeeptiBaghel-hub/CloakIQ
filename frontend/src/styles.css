@@ -167,3 +167,11 @@ details summary { cursor: pointer; }
 .field input { width: 100%; background: transparent; color: var(--ink); font: inherit; font-size: 1.08rem; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0; padding: 8px 0; }
 .form-error { color: var(--error); font-weight: 500; font-size: .95rem; margin-bottom: 16px; }
 @media (max-width: 860px) { .auth { grid-template-columns: 1fr; } .auth-intro { border-right: 0; border-bottom: 1px solid var(--rule); gap: 20px; } }
+
+/* demo-mode notice and the optional per-document role list */
+.mode-banner { margin: 0 0 16px; padding: 10px 14px; border-left: 3px solid var(--marker); background: var(--sheet); font-size: .9rem; color: var(--ink-soft); }
+.shell > .mode-banner { margin: 0; border-left: 0; border-bottom: 1px solid var(--rule); }
+.role-limit { border: 1px solid var(--rule); border-radius: 3px; padding: 10px 14px; }
+.role-limit legend { padding: 0 6px; font-weight: 600; }
+.role-limit .muted { margin: 0 0 8px; font-size: .85rem; }
+.check { display: inline-flex; align-items: center; gap: 6px; margin-right: 16px; }

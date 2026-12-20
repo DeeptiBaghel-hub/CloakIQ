@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { deleteDocument, getDocuments, uploadDocument } from '../api.js';
-import { DEPARTMENTS } from '../constants.js';
+import { DEPARTMENTS, ROLE_DEPARTMENTS, ROLE_LABEL } from '../constants.js';
 
 const MAX_FILE_BYTES = 200_000;
 
@@ -9,6 +9,7 @@ export default function Documents() {
   const [title, setTitle] = useState('');
   const [department, setDepartment] = useState('general');
   const [content, setContent] = useState('');
+  const [roles, setRoles] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -52,12 +53,15 @@ export default function Documents() {
     setError('');
     setNotice('');
     try {
-      const document = await uploadDocument({ title, department, content });
+      const document = await uploadDocument({ title, department, content, roles });
       setDocuments((current) => [...(current ?? []), document]);
       setTitle('');
       setContent('');
+      setRoles([]);
       formRef.current?.reset();
-      setNotice('Document added. Access is limited to employees cleared for its department.');
+      setNotice(roles.length > 0
+        ? `Document added. Only ${roles.map((r) => ROLE_LABEL[r]).join(' and ')} (and admins) can read it.`
+        : 'Document added. Access is limited to employees cleared for its department.');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -99,10 +103,24 @@ export default function Documents() {
         </div>
         <div className="field">
           <label htmlFor="document-department">Who can read it?</label>
-          <select id="document-department" value={department} onChange={(event) => setDepartment(event.target.value)}>
+          <select id="document-department" value={department} onChange={(event) => { setDepartment(event.target.value); setRoles([]); }}>
             {DEPARTMENTS.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
           </select>
         </div>
+        <fieldset className="field role-limit">
+          <legend>Narrow it further (optional)</legend>
+          <p className="muted">Leave empty for everyone cleared for the department. Admins can always read it.</p>
+          {Object.keys(ROLE_DEPARTMENTS).filter((r) => r !== 'admin' && ROLE_DEPARTMENTS[r].includes(department)).map((r) => (
+            <label key={r} className="check">
+              <input
+                type="checkbox"
+                checked={roles.includes(r)}
+                onChange={(event) => setRoles((cur) => (event.target.checked ? [...cur, r] : cur.filter((x) => x !== r)))}
+              />
+              {ROLE_LABEL[r]} only
+            </label>
+          ))}
+        </fieldset>
         <button className="btn" disabled={busy || !title.trim() || !content.trim()}>
           {busy ? 'Uploading…' : 'Add to company knowledge'}
         </button>
@@ -121,6 +139,7 @@ export default function Documents() {
               <li key={document.id}>
                 <span><strong>{document.title}</strong><span className="sub">
                   {DEPARTMENTS.find((item) => item.key === document.department)?.label ?? document.department}
+                  {document.roles?.length > 0 && ` · only ${document.roles.map((r) => ROLE_LABEL[r] ?? r).join(', ')}`}
                 </span></span>
                 <button className="textlink" onClick={() => revoke(document)}>Remove access</button>
               </li>

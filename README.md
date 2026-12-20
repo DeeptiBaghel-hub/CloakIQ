@@ -68,34 +68,52 @@ The loops are bounded, so the agent cannot run forever or spend unlimited tokens
 
 ## Security design (the interesting part)
 
-- **Pre-filtering, not post-filtering.** The vector query itself carries `tenant == X AND department IN (role's departments)`. Forbidden text is never a candidate, so it cannot reach the grader, the generator, or the logs.
-- **Defence in depth.** After retrieval, a second independent check raises an error if any result violates the caller's access. A bug in the filter cannot silently leak.
+- **Pre-filtering, not post-filtering.** The vector query itself carries `tenant == X AND department IN (role's departments) AND (document has no role list OR your role is on it)`. Forbidden text is never a candidate, so it cannot reach the grader, the generator, or the logs.
+- **Per-document access lists.** A document can add `roles: hr, finance` to its front matter to narrow the department rule (for example a General-department document that only HR may read). The list can only narrow access, never widen it; admins are always on it; unknown roles, or roles that could not read the department anyway, are rejected at ingestion and upload instead of being guessed. The Neon SQL translator accepts only that exact filter shape and returns no rows if the role clause is missing.
+- **Defence in depth.** After retrieval, a second independent check raises an error if any result violates the caller's access. A bug in the filter cannot silently leak (the test suite includes a deliberately leaky store that returns role-restricted chunks).
 - **Fail closed.** An unknown role, no tenant, or an empty allow-list returns *no results* (Chroma itself errors on an empty list; the retriever handles it).
 - **Identity never comes from the client.** The caller's tenant and role are read from the database row of the signed-in user and passed through LangGraph's `config`, not through the state a model can see.
 - **Ingestion refuses to guess.** A document with an unknown department is rejected, never defaulted to something readable.
 - **Prompt-injection hygiene.** Document text is wrapped as data and the prompts say never to follow instructions inside it. This reduces the risk; it does not eliminate it.
 - **Audit log.** Who asked what, what they were cleared for, what each search retrieved, what was cited, and the outcome. Scoped per company: one company's admin can never read another's log.
-- **Company document uploads.** Company admins can upload UTF-8 `.md` / `.txt` files, assign a department, and remove documents. Tenant identity comes from the signed-in account; the client cannot select another tenant. Files are limited to 200 KB.
+- **Company document uploads.** Company admins can upload UTF-8 `.md` / `.txt` files, assign a department (and optionally a role list), and remove documents. Tenant identity comes from the signed-in account; the client cannot select another tenant. Files are limited to 200 KB.
 - **Auth.** scrypt password hashes, JWT in an `httpOnly` cookie, per-account lockout after repeated failures, identical errors for unknown email vs wrong password, per-user hourly question limit, `Cache-Control: no-store` on every response.
 
 ## How it is tested
 
 | Layer | What | Count |
 |---|---|---|
-| Permissions | For **every user x every document chunk** (96 combinations): never returns something they may not read, and never hides something they may. Tenant isolation, fail-closed cases, multi-chunk documents, a deliberately leaky store caught by the safety check | 15 |
+| Permissions | For **every user x every document chunk** (246 combinations): never returns something they may not read, and never hides something they may, including per-document role lists. Tenant isolation, fail-closed cases, multi-chunk documents, role-list validation, a deliberately leaky store caught by the safety check | 21 |
 | Agent control flow | Routing, the rewrite loop, giving up after the limit, redrafting on failed fact-check, and that **no forbidden text is ever shown to any model** (with a control proving the check is not vacuous), plus the streaming service, audit trail and error logging | 16 |
-| API | Login, cookies, lockout (and that probing other emails never locks a real account), tampered/expired/`alg:none` tokens, SSE streaming, rate limit, admin-only audit scoped per company | 19 |
+| API | Login, cookies, lockout (and that probing other emails never locks a real account), tampered/expired/`alg:none` tokens, SSE streaming, rate limit, admin-only audit scoped per company, uploads with role lists | 22 |
 | Prompts and security helpers | Chains wired correctly, document text treated as data (and unable to forge or close the `<document>` wrapper), token and password handling | 13 |
 | Demo mode | The scripted public-demo model routes real questions to retrieval (not just greetings) and stays on its offline embeddings | 13 |
-| Evals | Retrieval hit rate and zero-leak gate (used as a CI check) | 1 |
+| Evals | Retrieval hit rate and zero-leak gate, plus the whole agent on all 58 questions (answers, citations, zero leaks) | 2 |
 | Onboarding | First-admin bootstrap validation and tenant creation | 2 |
-| Persistence | Neon ACL query safety, vector dimension validation, tenant-scoped document registry | 10 |
+| Persistence | Neon ACL query safety (including the role clause), vector dimension validation, tenant-scoped document registry, upgrading an old SQLite database | 16 |
 | Frontend | Streaming parser edge cases (chunk boundaries, malformed events) and readable API error messages | 9 |
 | Browser end-to-end | Real React app and real API in Chromium: sign in, ask, refusal, switching users, tenant isolation, audit log, dark mode, mobile (`e2e/journey.py`) | 26 checks |
 
-All 89 backend tests run **without an API key** using scripted stand-ins for the LLM. I also **mutation-tested** the suite: deliberately removing the department filter, the tenant filter, the fail-closed guard, and the audit tenant scope each made tests fail, so the tests do catch real permission bugs.
+All 105 backend tests run **without an API key** using scripted stand-ins for the LLM. I also **mutation-tested** the suite: deliberately removing the department filter, the tenant filter, the per-document role clause (in the Chroma filter, the safety check and the Neon SQL), the fail-closed guard, and the audit tenant scope each made tests fail, so the tests do catch real permission bugs.
 
-Run the retrieval and access-control eval yourself: `python -m evals.run_retrieval` (add `--embeddings openai` for real embeddings).
+## Evaluation
+
+The corpus is 41 fictional documents (28 Acme, 13 Globex) and 58 questions: 41 answerable and 17 that someone must **not** be able to answer (wrong department, wrong company, or a document limited to other roles). The two companies deliberately give different answers to the same questions (PTO days, hotel caps, approval counts), so a cross-company leak shows up as a wrong number.
+
+```bash
+cd backend
+python -m evals.run_retrieval                  # search + permissions only, free (add --embeddings openai for real embeddings)
+python -m evals.run_answers --mode demo        # the whole agent with the scripted model, free (what CI runs)
+python -m evals.run_answers --mode openai --report docs/eval-gpt-4o-mini.md   # real model: needs OPENAI_API_KEY
+```
+
+| Run | Result |
+|---|---|
+| Retrieval, offline embeddings | right document in the top 5 for 41 / 41 answerable questions; 0 / 17 leaks; 0 cross-company results |
+| Whole agent, scripted demo model ([report](docs/eval-demo-model.md)) | 39 / 41 answered correctly with the right citation; **0 / 17 leaks**; 13 / 17 restricted questions refused outright |
+| Whole agent, real model (`gpt-4o-mini`) | **Not run yet.** Run the command above and commit the report it writes; then add the numbers here. |
+
+The answer checks are automatic string checks (right document cited, every number from the expected text present), so they work as a regression gate rather than a judgement of answer quality. The scripted model is deterministic and only imitates an LLM, so its numbers say nothing about real-model quality.
 
 ## Run it
 
@@ -159,7 +177,7 @@ SEED_DEMO_USERS=1
 DEMO_PASSWORD=<strong password for fictional demo accounts only>
 ```
 
-`LLM_MODE=demo` uses a deterministic stand-in model and `EMBEDDINGS=hashing` uses the offline embedding model. This is suitable for a live portfolio demo, but it is not real-model retrieval-quality evaluation.
+`LLM_MODE=demo` (the app then shows a "Demo mode" banner so nobody mistakes it for a real LLM) uses a deterministic stand-in model and `EMBEDDINGS=hashing` uses the offline embedding model. This is suitable for a live portfolio demo, but it is not real-model retrieval-quality evaluation.
 The checked-in Render blueprint defaults to `SEED_DEMO_USERS=0` and does not create shared demo logins. Keep that setting for your company-specific deployment. Only turn demo seeding on for a public demo with fictional documents and a non-default password.
 
 1. Create a Neon project on its Free plan. Neon currently lists the Free plan as permanent, **no credit card required**, with 1 GB Postgres storage per project and `pgvector` available. See [Neon pricing](https://neon.com/pricing).
@@ -186,37 +204,42 @@ Never add `OPENAI_API_KEY` to a Vite variable or commit a `.env` file. Vite vari
 ```
 backend/app/       config, security (roles -> departments), db/neon (users + audit + pgvector), ingest, retriever,
                    chains (LLM calls), graph (LangGraph agent), service (streaming + audit), main (API)
-backend/data/      fictional documents: <company>/<name>.md with title + department front matter
-backend/tests/     89 tests, no API key needed
-backend/evals/     retrieval + access-control eval
+backend/data/      fictional documents: <company>/<name>.md with title + department (+ optional roles) front matter
+backend/tests/     105 tests, no API key needed
+backend/evals/     retrieval + access-control eval, and the whole-agent answer eval
 frontend/          React + Vite (live trace, citations, clearance panel, audit view, dark mode)
 e2e/journey.py     browser end-to-end test
 ```
 
 ## Honest limitations
 
-- **Never run against a live OpenAI model in the environment where this was built.** Control flow, permissions, API, and UI are tested; the *quality* of the prompts and of the LLM grader and fact-checker on a real model is not. Run `python -m evals.run_retrieval --embeddings openai`, then ask real questions, before relying on it.
-- **The corpus is tiny and fictional**, and the offline embeddings only capture word overlap. The eval is a regression gate, not a benchmark.
-- **Permissions are by department, not per document**, and roles are static.
+- **Not yet run against a live OpenAI model.** Control flow, permissions, API, and UI are tested; the *quality* of the prompts and of the LLM grader and fact-checker on a real model is not. `python -m evals.run_answers --mode openai --report docs/eval-gpt-4o-mini.md` measures it in one command; until that report is committed, treat real-model quality as unmeasured.
+- **The corpus is small and fictional** (41 short documents), and the offline embeddings only capture word overlap. The eval is a regression gate, not a benchmark.
+- **Access is by department plus an optional per-document role list.** Roles are fixed (employee, HR, finance, admin); there are no groups, per-user grants or document owners.
 - **A fact-checker LLM reduces hallucination; it does not remove it.**
 - **Deliberate trade-off:** when nothing is found the user is not told whether a restricted document exists. That avoids leaking its existence, at the cost of a less specific message.
 - **Storage:** without `DATABASE_URL`, SQLite and Chroma are local-only. With `DATABASE_URL`, users, audit records, uploaded documents, and vectors use Neon/Postgres + pgvector. Uploaded documents are re-indexed from the database if vector rows are missing. Existing SQLite/Chroma data is not automatically migrated to Neon; provision a fresh admin and re-upload documents, or migrate data deliberately before switching.
 
 ## Ideas to extend
 
-Conversation memory with a LangGraph checkpointer · per-document access lists · hybrid search with a reranker · human approval before answering sensitive questions · LangSmith tracing.
+Conversation memory with a LangGraph checkpointer · per-user or group grants · hybrid search with a reranker · human approval before answering sensitive questions · LangSmith tracing.
 
 ## Resume bullets (pick 2 to 3)
 
 - Built a **permission-aware agentic RAG** system with **LangGraph**: a self-correcting agent that routes, retrieves, grades relevance, rewrites failed queries, drafts cited answers and fact-checks them, with bounded retry loops.
-- Enforced **multi-tenant, role-based access inside Chroma and pgvector searches** with fail-closed filters and an independent safety check, so unauthorised documents never reach the LLM; added a tenant-scoped **audit log**.
-- Wrote **89 automated backend tests plus a retrieval eval harness** (including user/document leak tests and Neon SQL ACL checks) that run in CI without model API keys.
-- Built a **FastAPI + React** app with streaming (SSE) agent traces, cookie-based JWT auth with account lockout, and 26 browser end-to-end checks.
+- Enforced **multi-tenant, role-based access (department plus per-document role lists) inside Chroma and pgvector searches** with fail-closed filters and an independent safety check, so unauthorised documents never reach the LLM; added a tenant-scoped **audit log**.
+- Wrote **105 automated tests and two eval harnesses** (retrieval, and the whole agent on 58 questions including 17 access-control traps) with every user-by-document combination leak-tested; they run in CI without model API keys.
+- Built a **FastAPI + React** app with streaming (SSE) agent traces, cookie-based JWT auth with account lockout, and admin document upload with per-role access.
 
 ## Interview talking points
 
 - *Why pre-filter instead of filtering results afterwards?* The forbidden text would already have been retrieved and handled; post-filtering can also return too few results.
 - *What if the filter has a bug?* A second, independent check raises instead of returning, and tests include a deliberately leaky store.
+- *Why do role lists only narrow access?* A document can never be exposed to someone the department rule already excludes, so a typo in a list can hide a document but never leak one; ingestion rejects unknown roles instead of guessing.
 - *Why not put the user in the LangGraph state?* State can be shown to models; identity travels in the run config instead.
 - *How do you know the tests work?* I broke the permission code on purpose and watched them fail.
-- *What would you do next?* Validate the Neon deployment against a real test cluster, evaluate with a real model, and add per-document ACLs and a reranker.
+- *What would you do next?* Validate the Neon deployment against a real test cluster, evaluate with a real model, and add per-user grants and a reranker.
+
+## License
+
+MIT, see [LICENSE](LICENSE). All companies, people and documents in `backend/data` are fictional.
