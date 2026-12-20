@@ -15,7 +15,8 @@ async function request(path, options = {}) {
   try {
     res = await fetch(`${BASE}${path}`, {
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      // a FormData body needs the browser to set its own multipart Content-Type (with the boundary)
+      headers: options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' },
       ...options,
     });
   } catch {
@@ -58,6 +59,12 @@ export const changePassword = (currentPassword, newPassword) =>
 export const getDocuments = () => request('/documents');
 export const uploadDocument = (document) =>
   request('/documents', { method: 'POST', body: JSON.stringify(document) });
+/** Asks the server to read a PDF / Word / text file. Nothing is stored; returns {title, content, kind, pages, words}. */
+export const extractDocument = (file) => {
+  const form = new FormData();
+  form.append('file', file);
+  return request('/documents/extract', { method: 'POST', body: form });
+};
 export const deleteDocument = (id) =>
   request(`/documents/${encodeURIComponent(id)}`, { method: 'DELETE' });
 

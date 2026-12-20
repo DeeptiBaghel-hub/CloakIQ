@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { deleteDocument, getDocuments, uploadDocument } from '../api.js';
+import { deleteDocument, extractDocument, getDocuments, uploadDocument } from '../api.js';
 import { DEPARTMENTS, ROLE_DEPARTMENTS, ROLE_LABEL } from '../constants.js';
-
-const MAX_FILE_BYTES = 200_000;
+import { ACCEPT, fileKind, fileProblem, titleFromName } from '../files.js';
 
 export default function Documents() {
   const [documents, setDocuments] = useState(null);
@@ -11,6 +10,8 @@ export default function Documents() {
   const [content, setContent] = useState('');
   const [roles, setRoles] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [extracted, setExtracted] = useState(null); // {kind, pages, words} for a PDF / Word file
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const formRef = useRef(null);
@@ -25,25 +26,35 @@ export default function Documents() {
   }, []);
 
   const chooseFile = async (event) => {
-    const file = event.target.files?.[0];
+    const input = event.target;
+    const file = input.files?.[0];
     if (!file) return;
     setError('');
     setNotice('');
-    if (!/\.(md|txt)$/i.test(file.name)) {
-      setError('Choose a Markdown (.md) or plain text (.txt) file.');
-      event.target.value = '';
-      return;
-    }
-    if (file.size > MAX_FILE_BYTES) {
-      setError('Files must be 200 KB or smaller.');
-      event.target.value = '';
+    setExtracted(null);
+    const problem = fileProblem(file);
+    if (problem) {
+      setError(problem);
+      input.value = '';
       return;
     }
     try {
-      setContent(await file.text());
-      setTitle(file.name.replace(/\.(md|txt)$/i, '').replace(/[-_]+/g, ' '));
-    } catch {
-      setError('Could not read that file. Try a UTF-8 text file.');
+      if (fileKind(file.name) === 'text') {
+        setContent(await file.text());
+        setTitle(titleFromName(file.name));
+      } else {
+        setReading(true);
+        const result = await extractDocument(file);
+        setContent(result.content);
+        setTitle(result.title);
+        setExtracted({ kind: result.kind, pages: result.pages, words: result.words });
+      }
+    } catch (err) {
+      setContent('');
+      setError(err.message || 'Could not read that file.');
+      input.value = '';
+    } finally {
+      setReading(false);
     }
   };
 
@@ -58,6 +69,7 @@ export default function Documents() {
       setTitle('');
       setContent('');
       setRoles([]);
+      setExtracted(null);
       formRef.current?.reset();
       setNotice(roles.length > 0
         ? `Document added. Only ${roles.map((r) => ROLE_LABEL[r]).join(' and ')} (and admins) can read it.`
@@ -86,16 +98,25 @@ export default function Documents() {
     <div className="page documents">
       <h1 className="page-title">Company documents</h1>
       <p className="muted lede">
-        Upload a UTF-8 Markdown or text file, then choose its department. The company is taken from your signed-in
+        Upload a PDF, Word (.docx), Markdown or text file, then choose who can read it. The company is taken from your signed-in
         account; employees only retrieve documents allowed by their role.
       </p>
 
       <form ref={formRef} className="document-form" onSubmit={submit}>
         <h2>Upload a document</h2>
-        <p className="muted">Maximum 200 KB. Do not upload confidential or regulated data to this demo.</p>
+        <p className="muted">PDF and Word up to 10 MB, text up to 1 MB. Scanned (image-only) PDFs are not supported. Do not upload confidential or regulated data to this demo.</p>
         <div className="field">
-          <label htmlFor="document-file">Text file</label>
-          <input id="document-file" type="file" accept=".md,.txt,text/plain,text/markdown" onChange={chooseFile} />
+          <label htmlFor="document-file">File (PDF, Word, Markdown or text)</label>
+          <input id="document-file" type="file" accept={ACCEPT} onChange={chooseFile} disabled={reading} />
+          {reading && <p className="muted" role="status">Reading the file…</p>}
+          {extracted && !reading && (
+            <details className="preview">
+              <summary>
+                Read {extracted.words.toLocaleString()} words{extracted.pages ? ` from ${extracted.pages} page${extracted.pages === 1 ? '' : 's'}` : ''}. Check the text looks right.
+              </summary>
+              <pre>{content.slice(0, 1500)}{content.length > 1500 ? '\n…' : ''}</pre>
+            </details>
+          )}
         </div>
         <div className="field">
           <label htmlFor="document-title">Document title</label>
@@ -121,7 +142,7 @@ export default function Documents() {
             </label>
           ))}
         </fieldset>
-        <button className="btn" disabled={busy || !title.trim() || !content.trim()}>
+        <button className="btn" disabled={busy || reading || !title.trim() || !content.trim()}>
           {busy ? 'Uploading…' : 'Add to company knowledge'}
         </button>
       </form>

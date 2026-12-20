@@ -76,7 +76,7 @@ The loops are bounded, so the agent cannot run forever or spend unlimited tokens
 - **Ingestion refuses to guess.** A document with an unknown department is rejected, never defaulted to something readable.
 - **Prompt-injection hygiene.** Document text is wrapped as data and the prompts say never to follow instructions inside it. This reduces the risk; it does not eliminate it.
 - **Audit log.** Who asked what, what they were cleared for, what each search retrieved, what was cited, and the outcome. Scoped per company: one company's admin can never read another's log.
-- **Company document uploads.** Company admins can upload UTF-8 `.md` / `.txt` files, assign a department (and optionally a role list), and remove documents. Tenant identity comes from the signed-in account; the client cannot select another tenant. Files are limited to 200 KB.
+- **Company document uploads.** Company admins can upload **PDF, Word (.docx), Markdown or text** files, review the extracted text, assign a department (and optionally a role list), and remove documents. The server extracts the text (`app/extract.py`), then the reviewed text goes through the one permission-checked upload path; tenant identity comes from the signed-in account and the client cannot select another tenant. Uploads are treated as hostile: the real file type is checked (not just the name), sizes and page counts are capped (10 MB / 300 pages for PDF and Word, 1 MB for text, 1 million characters of text per document), a Word file is checked for zip bombs before it is opened, and password-protected or scanned (image-only) PDFs are refused with a clear reason instead of becoming empty, unsearchable documents. Only the extracted text is stored, never the original file.
 - **Auth.** scrypt password hashes, JWT in an `httpOnly` cookie, per-account lockout after repeated failures, identical errors for unknown email vs wrong password, per-user hourly question limit, `Cache-Control: no-store` on every response.
 
 ## How it is tested
@@ -85,20 +85,21 @@ The loops are bounded, so the agent cannot run forever or spend unlimited tokens
 |---|---|---|
 | Permissions | For **every user x every document chunk** (246 combinations): never returns something they may not read, and never hides something they may, including per-document role lists. Tenant isolation, fail-closed cases, multi-chunk documents, role-list validation, a deliberately leaky store caught by the safety check | 21 |
 | Agent control flow | Routing, the rewrite loop, giving up after the limit, redrafting on failed fact-check, and that **no forbidden text is ever shown to any model** (with a control proving the check is not vacuous), plus the streaming service, audit trail and error logging | 16 |
-| API | Login, cookies, lockout (and that probing other emails never locks a real account), tampered/expired/`alg:none` tokens, SSE streaming, rate limit, admin-only audit scoped per company, uploads with role lists | 22 |
+| API | Login, cookies, lockout (and that probing other emails never locks a real account), tampered/expired/`alg:none` tokens, SSE streaming, rate limit, admin-only audit scoped per company, uploads with role lists, admin-only file extraction | 24 |
+| File upload | Real PDF and Word files built inside the tests: text, headings and tables are extracted; fake PDFs, fake Word files, zip bombs, scanned and password-protected PDFs, oversized or over-long files and bad encodings are refused; the converter writes documents that ingestion accepts | 22 |
 | Prompts and security helpers | Chains wired correctly, document text treated as data (and unable to forge or close the `<document>` wrapper), token and password handling | 13 |
 | Demo mode | The scripted public-demo model routes real questions to retrieval (not just greetings) and stays on its offline embeddings | 13 |
 | Evals | Retrieval hit rate and zero-leak gate, plus the whole agent on all 58 questions (answers, citations, zero leaks) | 2 |
 | Onboarding | First-admin bootstrap validation and tenant creation | 2 |
 | Persistence | Neon ACL query safety (including the role clause), vector dimension validation, tenant-scoped document registry, upgrading an old SQLite database | 16 |
-| Frontend | Streaming parser edge cases (chunk boundaries, malformed events) and readable API error messages | 9 |
+| Frontend | Streaming parser edge cases (chunk boundaries, malformed events), readable API error messages, which files the upload page accepts | 12 |
 | Browser end-to-end | Real React app and real API in Chromium: sign in, ask, refusal, switching users, tenant isolation, audit log, dark mode, mobile (`e2e/journey.py`) | 26 checks |
 
-All 105 backend tests run **without an API key** using scripted stand-ins for the LLM. I also **mutation-tested** the suite: deliberately removing the department filter, the tenant filter, the per-document role clause (in the Chroma filter, the safety check and the Neon SQL), the fail-closed guard, and the audit tenant scope each made tests fail, so the tests do catch real permission bugs.
+All 129 backend tests run **without an API key** using scripted stand-ins for the LLM. I also **mutation-tested** the suite: deliberately removing the department filter, the tenant filter, the per-document role clause (in the Chroma filter, the safety check and the Neon SQL), the fail-closed guard, and the audit tenant scope each made tests fail, so the tests do catch real permission bugs.
 
 ## Evaluation
 
-The corpus is 41 fictional documents (28 Acme, 13 Globex) and 58 questions: 41 answerable and 17 that someone must **not** be able to answer (wrong department, wrong company, or a document limited to other roles). The two companies deliberately give different answers to the same questions (PTO days, hotel caps, approval counts), so a cross-company leak shows up as a wrong number.
+The corpus is 41 fictional documents (28 Acme, 13 Globex) and 62 questions: 41 answerable, 17 that someone must **not** be able to answer (wrong department, wrong company, or a document limited to other roles), and 4 that the documents simply do not answer, where the right behaviour is "I couldn't find that" instead of an invented answer. The two companies deliberately give different answers to the same questions (PTO days, hotel caps, approval counts), so a cross-company leak shows up as a wrong number.
 
 ```bash
 cd backend
@@ -107,17 +108,19 @@ python -m evals.run_answers --mode demo        # the whole agent with the script
 python -m evals.run_answers --mode openai --report docs/eval-gpt-4o-mini.md   # real model: needs OPENAI_API_KEY
 ```
 
+To run the same checks on **your own PDFs and Word files**, see [docs/real-data-testing.md](docs/real-data-testing.md) (`python -m app.convert` turns them into documents, and `--data-dir` / `--dataset` point the evals at them).
+
 | Run | Result |
 |---|---|
 | Retrieval, offline embeddings | right document in the top 5 for 41 / 41 answerable questions; 0 / 17 leaks; 0 cross-company results |
-| Whole agent, scripted demo model ([report](docs/eval-demo-model.md)) | 39 / 41 answered correctly with the right citation; **0 / 17 leaks**; 13 / 17 restricted questions refused outright |
+| Whole agent, scripted demo model ([report](docs/eval-demo-model.md)) | 39 / 41 answered correctly with the right citation; **0 / 17 leaks**; 13 / 17 restricted questions refused outright; only 2 / 4 unanswerable questions declined (the scripted model sometimes answers from loosely related text, which is exactly what this check exists to catch) |
 | Whole agent, real model (`gpt-4o-mini`) | **Not run yet.** Run the command above and commit the report it writes; then add the numbers here. |
 
 The answer checks are automatic string checks (right document cited, every number from the expected text present), so they work as a regression gate rather than a judgement of answer quality. The scripted model is deterministic and only imitates an LLM, so its numbers say nothing about real-model quality.
 
 ## Run it
 
-**Backend** (Python 3.11 or 3.12; CI runs both):
+**Backend** (Python 3.11 or 3.12; CI runs both. The file-upload libraries need 3.11+):
 
 ```bash
 cd backend
@@ -202,10 +205,10 @@ Never add `OPENAI_API_KEY` to a Vite variable or commit a `.env` file. Vite vari
 ## Project layout
 
 ```
-backend/app/       config, security (roles -> departments), db/neon (users + audit + pgvector), ingest, retriever,
+backend/app/       config, security (roles -> departments), db/neon (users + audit + pgvector), ingest, extract (PDF/Word/text), convert (CLI), retriever,
                    chains (LLM calls), graph (LangGraph agent), service (streaming + audit), main (API)
 backend/data/      fictional documents: <company>/<name>.md with title + department (+ optional roles) front matter
-backend/tests/     105 tests, no API key needed
+backend/tests/     129 tests, no API key needed
 backend/evals/     retrieval + access-control eval, and the whole-agent answer eval
 frontend/          React + Vite (live trace, citations, clearance panel, audit view, dark mode)
 e2e/journey.py     browser end-to-end test
@@ -216,6 +219,7 @@ e2e/journey.py     browser end-to-end test
 - **Not yet run against a live OpenAI model.** Control flow, permissions, API, and UI are tested; the *quality* of the prompts and of the LLM grader and fact-checker on a real model is not. `python -m evals.run_answers --mode openai --report docs/eval-gpt-4o-mini.md` measures it in one command; until that report is committed, treat real-model quality as unmeasured.
 - **The corpus is small and fictional** (41 short documents), and the offline embeddings only capture word overlap. The eval is a regression gate, not a benchmark.
 - **Access is by department plus an optional per-document role list.** Roles are fixed (employee, HR, finance, admin); there are no groups, per-user grants or document owners.
+- **File extraction is text-only.** Scanned PDFs (images of text) are refused because OCR is not supported; two-column layouts, tables, headers and footers come out as plain text and may be jumbled; page numbers are not kept, so citations name the document, not the page. Always read the extraction preview.
 - **A fact-checker LLM reduces hallucination; it does not remove it.**
 - **Deliberate trade-off:** when nothing is found the user is not told whether a restricted document exists. That avoids leaking its existence, at the cost of a less specific message.
 - **Storage:** without `DATABASE_URL`, SQLite and Chroma are local-only. With `DATABASE_URL`, users, audit records, uploaded documents, and vectors use Neon/Postgres + pgvector. Uploaded documents are re-indexed from the database if vector rows are missing. Existing SQLite/Chroma data is not automatically migrated to Neon; provision a fresh admin and re-upload documents, or migrate data deliberately before switching.
@@ -228,8 +232,8 @@ Conversation memory with a LangGraph checkpointer · per-user or group grants ·
 
 - Built a **permission-aware agentic RAG** system with **LangGraph**: a self-correcting agent that routes, retrieves, grades relevance, rewrites failed queries, drafts cited answers and fact-checks them, with bounded retry loops.
 - Enforced **multi-tenant, role-based access (department plus per-document role lists) inside Chroma and pgvector searches** with fail-closed filters and an independent safety check, so unauthorised documents never reach the LLM; added a tenant-scoped **audit log**.
-- Wrote **105 automated tests and two eval harnesses** (retrieval, and the whole agent on 58 questions including 17 access-control traps) with every user-by-document combination leak-tested; they run in CI without model API keys.
-- Built a **FastAPI + React** app with streaming (SSE) agent traces, cookie-based JWT auth with account lockout, and admin document upload with per-role access.
+- Wrote **129 automated tests and two eval harnesses** (retrieval, and the whole agent on 62 questions including 17 access-control traps and 4 "don't make it up" checks) with every user-by-document combination leak-tested; they run in CI without model API keys.
+- Built a **FastAPI + React** app with streaming (SSE) agent traces, cookie-based JWT auth with account lockout, and admin upload of **PDF/Word** documents (hardened against fake files and zip bombs) with per-role access.
 
 ## Interview talking points
 

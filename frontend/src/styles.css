@@ -175,3 +175,5 @@ details summary { cursor: pointer; }
 .role-limit legend { padding: 0 6px; font-weight: 600; }
 .role-limit .muted { margin: 0 0 8px; font-size: .85rem; }
 .check { display: inline-flex; align-items: center; gap: 6px; margin-right: 16px; }
+.preview { margin-top: 8px; font-size: .9rem; }
+.preview pre { margin: 8px 0 0; padding: 10px 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--code-bg); border: 1px solid var(--rule); border-radius: 3px; font: .8rem/1.5 var(--sans); }
