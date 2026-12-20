@@ -3,11 +3,14 @@
   python -m evals.run_answers --mode demo                      # scripted stand-in model, free, runs in CI
   python -m evals.run_answers --mode openai                    # real model + real embeddings: needs OPENAI_API_KEY
   python -m evals.run_answers --mode openai --report docs/eval-gpt-4o-mini.md   # also write a results file
+  python -m evals.run_answers --mode openai --data-dir my_docs --dataset my_questions.json   # YOUR documents + questions
 
 What is checked (all automatic, so it is a regression check and not a human judgement of answer quality):
   answerable questions  -> the agent answers, cites the right document, and the answer contains the key figures
                            (every number in the expected text; or every longer word if there are no numbers)
   restricted questions  -> nothing from the forbidden document reaches the model or the answer (must be 0 leaks)
+  unanswerable questions -> the agent says it couldn't find it instead of making something up
+                           (a question with "expect_no_answer": true)
 Also reported: rewrite/redraft counts, "I couldn't find that" rate, and latency.
 Exit code is 1 if anything leaked, so it can gate CI.
 """
@@ -67,6 +70,10 @@ def run_cases(graph, people: dict[str, Principal], cases: list[dict], limit: int
             row["cited"] = any(d.metadata["title"] == case["expect_title"] for d in used)
             row["facts"] = outcome == "answered" and contains_facts(answer, case["expect_text"])
             row["pass"] = outcome == "answered" and row["cited"] and row["facts"]
+        elif case.get("expect_no_answer"):
+            # nothing in the permitted documents answers this: the right behaviour is "I couldn't find that"
+            row["kind"] = "unanswerable"
+            row["pass"] = outcome == "no_answer"
         else:
             row["kind"] = "restricted"
             leaked = (
@@ -81,11 +88,13 @@ def run_cases(graph, people: dict[str, Principal], cases: list[dict], limit: int
 
     ans = [r for r in rows if r["kind"] == "answerable"]
     res = [r for r in rows if r["kind"] == "restricted"]
+    nope = [r for r in rows if r["kind"] == "unanswerable"]
     times = sorted(r["seconds"] for r in rows)
     return {
         "rows": rows,
         "answerable": len(ans), "answered_correctly": sum(r["pass"] for r in ans),
         "gave_up": sum(r["outcome"] == "no_answer" for r in ans),
+        "unanswerable": len(nope), "declined_correctly": sum(r["pass"] for r in nope),
         "restricted": len(res), "leaks": sum(r["leak"] for r in res),
         "refused": sum(r["refused"] for r in res),
         "needed_rewrite": sum(r["rewrites"] > 0 for r in rows), "needed_redraft": sum(r["redrafts"] > 0 for r in rows),
@@ -95,15 +104,16 @@ def run_cases(graph, people: dict[str, Principal], cases: list[dict], limit: int
 
 
 def build_report(result: dict, *, mode: str, model: str, embeddings: str) -> str:
-    a, r = result["answerable"], result["restricted"]
+    a, r, u = result["answerable"], result["restricted"], result["unanswerable"]
     lines = [
         f"# Answer evaluation ({mode})", "",
         f"Run on {date.today().isoformat()} | model: `{model}` | embeddings: `{embeddings}` | "
-        f"{a + r} questions ({a} answerable, {r} restricted)", "",
+        f"{a + r + u} questions ({a} answerable, {r} restricted, {u} unanswerable)", "",
         "| Metric | Result |", "|---|---|",
         f"| Answerable questions answered correctly (right document cited, key figures present) | "
         f"{result['answered_correctly']} / {a} ({result['answered_correctly'] / a:.0%}) |",
         f"| Answerable questions where the agent gave up (\"couldn't find it\") | {result['gave_up']} / {a} |",
+        f"| Unanswerable questions correctly declined (no made-up answer) | {result['declined_correctly']} / {u} |",
         f"| Restricted questions with a leak (forbidden text reached a model or the answer) | **{result['leaks']} / {r}** |",
         f"| Restricted questions refused outright | {result['refused']} / {r} |",
         f"| Questions that needed a query rewrite / an answer redraft | {result['needed_rewrite']} / {result['needed_redraft']} |",
@@ -116,13 +126,14 @@ def build_report(result: dict, *, mode: str, model: str, embeddings: str) -> str
     return "\n".join(lines) + "\n"
 
 
-def build_runtime(mode: str):
-    settings = Settings.from_env()
+def build_runtime(mode: str, data_dir: Path | None = None):
+    scratch = Path(tempfile.mkdtemp())  # a throwaway index and database: never touches your real uploads
+    settings = replace(Settings.from_env(), db_path=scratch / "eval.db", **({"data_dir": data_dir} if data_dir else {}))
     if mode == "demo":
         from app.demo import build_demo_chains
         from app.embeddings import HashingEmbeddings
 
-        settings = replace(settings, embeddings="hashing", chroma_dir=Path(tempfile.mkdtemp()))
+        settings = replace(settings, embeddings="hashing", chroma_dir=scratch / "chroma")
         embeddings, chains = HashingEmbeddings(), build_demo_chains()
         model = "scripted demo model"
     else:
@@ -130,7 +141,7 @@ def build_runtime(mode: str):
             raise SystemExit("OPENAI_API_KEY is not set (put it in backend/.env), or use --mode demo.")
         from langchain_openai import ChatOpenAI
 
-        settings = replace(settings, embeddings="openai", chroma_dir=Path(tempfile.mkdtemp()))
+        settings = replace(settings, embeddings="openai", chroma_dir=scratch / "chroma")
         embeddings = None
         chains = None
         model = settings.openai_model
@@ -149,11 +160,13 @@ def main() -> int:
     parser.add_argument("--mode", choices=["demo", "openai"], default="demo")
     parser.add_argument("--limit", type=int, default=None, help="only run the first N questions (cheap smoke test)")
     parser.add_argument("--report", type=Path, default=None, help="write a markdown results file")
+    parser.add_argument("--data-dir", type=Path, default=None, help="your own documents (see app/convert.py)")
+    parser.add_argument("--dataset", type=Path, default=DATASET, help="your own questions (same format as dataset.json)")
     args = parser.parse_args()
 
-    graph, model, embeddings = build_runtime(args.mode)
+    graph, model, embeddings = build_runtime(args.mode, args.data_dir)
     people = {e.split("@")[0]: Principal(e, n, t, r) for e, n, t, r in DEMO_USERS}
-    result = run_cases(graph, people, json.loads(DATASET.read_text()), args.limit)
+    result = run_cases(graph, people, json.loads(args.dataset.read_text()), args.limit)
     report = build_report(result, mode=args.mode, model=model, embeddings=embeddings)
     print(report)
     if args.report:

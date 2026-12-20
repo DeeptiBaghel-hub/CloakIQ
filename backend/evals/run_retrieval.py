@@ -28,8 +28,8 @@ from app.seed import DEMO_USERS  # noqa: E402
 DATASET = Path(__file__).with_name("dataset.json")
 
 
-def evaluate(retriever: PermissionAwareRetriever, people: dict[str, Principal]) -> dict:
-    cases = json.loads(DATASET.read_text())
+def evaluate(retriever: PermissionAwareRetriever, people: dict[str, Principal], dataset: Path = DATASET) -> dict:
+    cases = json.loads(Path(dataset).read_text())
     answerable = [c for c in cases if "expect_title" in c]
     restricted = [c for c in cases if "forbidden_title" in c]
     rows, hits, leaks, tenant_leaks = [], 0, 0, 0
@@ -65,13 +65,17 @@ def evaluate(retriever: PermissionAwareRetriever, people: dict[str, Principal]) 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--embeddings", choices=["hashing", "openai"], default="hashing")
+    parser.add_argument("--data-dir", type=Path, default=None, help="your own documents (see app/convert.py)")
+    parser.add_argument("--dataset", type=Path, default=DATASET, help="your own questions (same format as dataset.json)")
     args = parser.parse_args()
 
-    settings = replace(Settings.from_env(), embeddings=args.embeddings, chroma_dir=Path(tempfile.mkdtemp()))
+    scratch = Path(tempfile.mkdtemp())  # a throwaway index and database: never touches your real uploads
+    settings = replace(Settings.from_env(), embeddings=args.embeddings, chroma_dir=scratch / "chroma",
+                       db_path=scratch / "eval.db", **({"data_dir": args.data_dir} if args.data_dir else {}))
     store, _ = ingest(settings, open_store(settings))
     retriever = PermissionAwareRetriever(store, settings.retrieve_k)
     people = {e.split("@")[0]: Principal(e, n, t, r) for e, n, t, r in DEMO_USERS}
-    result = evaluate(retriever, people)
+    result = evaluate(retriever, people, args.dataset)
 
     print(f"{'kind':<11}{'user':<8}{'result':<9}{'rank':<6}question")
     for kind, user, question, outcome, rank in result["rows"]:

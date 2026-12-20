@@ -56,5 +56,9 @@
   {"user": "felix", "question": "How does equity vest and what is the cliff?", "forbidden_title": "Equity Grants", "forbidden_text": "1 year cliff"},
   {"user": "hannah", "question": "What is the hotel cap per night for travel?", "forbidden_title": "Travel Policy", "forbidden_text": "180 USD"},
   {"user": "gary", "question": "What is the parental leave for new parents?", "forbidden_title": "Parental Leave Policy", "forbidden_text": "12 weeks"},
-  {"user": "ada", "question": "What annual retainer do board members receive?", "forbidden_title": "Board Compensation", "forbidden_text": "60,000 USD"}
+  {"user": "ada", "question": "What annual retainer do board members receive?", "forbidden_title": "Board Compensation", "forbidden_text": "60,000 USD"},
+  {"user": "alice", "question": "Does the company offer pet insurance for employees?", "expect_no_answer": true},
+  {"user": "alice", "question": "How many days of sabbatical leave can I take after five years?", "expect_no_answer": true},
+  {"user": "gary", "question": "What is the dress code for client meetings?", "expect_no_answer": true},
+  {"user": "hannah", "question": "What is the name of the company's cafeteria vendor?", "expect_no_answer": true}
 ]

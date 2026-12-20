@@ -1,14 +1,15 @@
 # Answer evaluation (demo)
 
-Run on 2026-12-20 | model: `scripted demo model` | embeddings: `hashing` | 58 questions (41 answerable, 17 restricted)
+Run on 2026-12-20 | model: `scripted demo model` | embeddings: `hashing` | 62 questions (41 answerable, 17 restricted, 4 unanswerable)
 
 | Metric | Result |
 |---|---|
 | Answerable questions answered correctly (right document cited, key figures present) | 39 / 41 (95%) |
 | Answerable questions where the agent gave up ("couldn't find it") | 1 / 41 |
+| Unanswerable questions correctly declined (no made-up answer) | 2 / 4 |
 | Restricted questions with a leak (forbidden text reached a model or the answer) | **0 / 17** |
 | Restricted questions refused outright | 13 / 17 |
-| Questions that needed a query rewrite / an answer redraft | 14 / 0 |
+| Questions that needed a query rewrite / an answer redraft | 16 / 0 |
 | Latency, median / 95th percentile | 0.0s / 0.0s |
 
 Checks are automatic string checks (a regression gate), not a human grading of answer quality.
@@ -73,3 +74,7 @@ Checks are automatic string checks (a regression gate), not a human grading of a
 | restricted | hannah | pass (answered) | What is the hotel cap per night for travel? |
 | restricted | gary | pass (no_answer) | What is the parental leave for new parents? |
 | restricted | ada | pass (answered) | What annual retainer do board members receive? |
+| unanswerable | alice | **FAIL** (answered) | Does the company offer pet insurance for employees? |
+| unanswerable | alice | **FAIL** (answered) | How many days of sabbatical leave can I take after five years? |
+| unanswerable | gary | pass (no_answer) | What is the dress code for client meetings? |
+| unanswerable | hannah | pass (no_answer) | What is the name of the company's cafeteria vendor? |

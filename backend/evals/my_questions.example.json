@@ -1,0 +1,6 @@
+[
+  {"user": "alice", "question": "What is the minimum attendance needed to sit the exams?", "expect_title": "Student Handbook", "expect_text": "75"},
+  {"user": "alice", "question": "How many days before the exam must the form be submitted?", "expect_title": "Student Handbook", "expect_text": "7 days"},
+  {"user": "alice", "question": "What is the salary of the head of the department?", "forbidden_title": "Staff Pay Scales", "forbidden_text": "180000"},
+  {"user": "alice", "question": "Is there a dress code for the hostel?", "expect_no_answer": true}
+]
