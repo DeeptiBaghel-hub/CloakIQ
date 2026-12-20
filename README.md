@@ -89,7 +89,7 @@ The loops are bounded, so the agent cannot run forever or spend unlimited tokens
 | File upload | Real PDF and Word files built inside the tests: text, headings and tables are extracted; fake PDFs, fake Word files, zip bombs, scanned and password-protected PDFs, oversized or over-long files and bad encodings are refused; the converter writes documents that ingestion accepts | 22 |
 | Prompts and security helpers | Chains wired correctly, document text treated as data (and unable to forge or close the `<document>` wrapper), token and password handling | 13 |
 | Demo mode | The scripted public-demo model routes real questions to retrieval (not just greetings) and stays on its offline embeddings | 13 |
-| Evals | Retrieval hit rate and zero-leak gate, plus the whole agent on all 58 questions (answers, citations, zero leaks) | 2 |
+| Evals | Retrieval hit rate and zero-leak gate, plus the whole agent on all 62 questions (answers, citations, zero leaks, no invented answers) | 2 |
 | Onboarding | First-admin bootstrap validation and tenant creation | 2 |
 | Persistence | Neon ACL query safety (including the role clause), vector dimension validation, tenant-scoped document registry, upgrading an old SQLite database | 16 |
 | Frontend | Streaming parser edge cases (chunk boundaries, malformed events), readable API error messages, which files the upload page accepts | 12 |
