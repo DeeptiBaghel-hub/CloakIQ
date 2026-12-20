@@ -160,7 +160,7 @@ def test_document_upload_rejects_invalid_departments_and_oversized_content(make_
     payload = {"title": "Policy", "department": "unknown", "content": "text"}
     assert client.post("/api/documents", json=payload).status_code == 422
     payload["department"] = "general"
-    payload["content"] = "x" * 200_001
+    payload["content"] = "x" * 1_000_001
     assert client.post("/api/documents", json=payload).status_code in {413, 422}
     assert client.get("/api/documents").json()["documents"] == []
 
@@ -318,3 +318,56 @@ def test_a_role_limited_upload_keeps_its_limit_after_a_restart_from_the_database
     assert load_persisted_documents(rows)[0].metadata["restricted"] is False
     rows[0].pop("roles")
     assert load_persisted_documents(rows)[0].metadata["restricted"] is False
+
+
+# ---- uploading PDF / Word files: extract, review, then add through the normal (permission-checked) path ----
+def _extract(client, name, data, mime="application/octet-stream"):
+    return client.post("/api/documents/extract", files={"file": (name, data, mime)})
+
+
+def test_admin_can_extract_a_pdf_and_a_docx_then_add_them_with_a_role_list(make_client, tmp_path):
+    from tests.files import make_docx, make_pdf
+
+    client = make_client(data_dir=tmp_path / "documents", chroma_dir=tmp_path / "chroma")
+    login(client, "ada@acme.test")
+
+    pdf = _extract(client, "Hostel Rules.pdf", make_pdf(["Quiet hours begin at 10 pm in every hostel block."]))
+    assert pdf.status_code == 200
+    body = pdf.json()
+    assert body["title"] == "Hostel Rules" and body["kind"] == "pdf" and body["pages"] == 1 and body["words"] > 5
+
+    word = _extract(client, "wellness_plan.docx", make_docx(headings=["Wellness Plan"],
+                    paragraphs=["Every employee gets 6 therapy sessions per year."]))
+    assert word.status_code == 200 and "6 therapy sessions" in word.json()["content"]
+
+    # extraction alone stores nothing; the reviewed text goes through the normal upload (department + role list)
+    assert client.get("/api/documents").json()["documents"] == []
+    added = client.post("/api/documents", json={"title": body["title"], "department": "general",
+                                                "roles": ["hr"], "content": body["content"]})
+    assert added.status_code == 201
+    question = "When do quiet hours begin in the hostel blocks?"
+    assert "Hostel Rules" in json.dumps(ask(client, question)[1])  # admin
+
+    client.post("/api/auth/logout")
+    login(client, "alice@acme.test")  # general department, but not on the document's role list
+    assert "Hostel Rules" not in json.dumps(ask(client, question)[1])
+
+
+def test_only_admins_can_extract_files_and_bad_files_get_clear_errors(make_client, tmp_path):
+    from tests.files import blank_pdf, make_pdf
+
+    client = make_client(data_dir=tmp_path / "documents", chroma_dir=tmp_path / "chroma")
+    assert _extract(client, "a.pdf", make_pdf(["x"])).status_code == 401  # signed out
+    login(client, "alice@acme.test")
+    assert _extract(client, "a.pdf", make_pdf(["hello there"])).status_code == 403  # employee
+    client.post("/api/auth/logout")
+
+    login(client, "ada@acme.test")
+    scanned = _extract(client, "scan.pdf", blank_pdf())
+    assert scanned.status_code == 422 and "scanned" in scanned.json()["detail"]
+    fake = _extract(client, "virus.pdf", b"MZ not a pdf at all")
+    assert fake.status_code == 422 and "not a real PDF" in fake.json()["detail"]
+    assert _extract(client, "script.exe", b"MZ").status_code == 422
+    assert _extract(client, "huge.pdf", b"%PDF-" + b"0" * 10_000_001).status_code == 413
+    assert client.post("/api/documents/extract").status_code == 422  # no file at all
+    assert client.get("/api/documents").json()["documents"] == []

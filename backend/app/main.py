@@ -10,13 +10,14 @@ import uuid
 from collections import deque
 from dataclasses import replace
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .chains import Chains, build_chains
 from .config import Settings
 from .db import open_database
+from .extract import MAX_BINARY_FILE_BYTES, MAX_TEXT_CHARS, ExtractionError, extract_text
 from .graph import build_graph
 from .ingest import ingest, load_documents, open_store
 from .retriever import PermissionAwareRetriever
@@ -38,7 +39,7 @@ class ChatBody(BaseModel):
 class DocumentBody(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     department: str = Field(min_length=1, max_length=32)
-    content: str = Field(min_length=1, max_length=200_000)
+    content: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
     roles: list[str] = Field(default_factory=list, max_length=4)  # optional: narrow it to these roles (+ admins)
 
 
@@ -215,6 +216,21 @@ def create_app(settings: Settings | None = None, *, chains: Chains | None = None
         require_admin(principal)
         return {"documents": uploaded_documents(principal)}
 
+    @app.post("/api/documents/extract")
+    def extract_document(file: UploadFile = File(...), principal: Principal = Depends(active_user)):
+        """Read a PDF / Word / text file and return its text for the admin to review. Nothing is stored here: the
+        reviewed text is then added through POST /api/documents, so all the permission rules live in one place."""
+        require_admin(principal)
+        data = file.file.read(MAX_BINARY_FILE_BYTES + 1)
+        if len(data) > MAX_BINARY_FILE_BYTES:
+            raise HTTPException(status_code=413, detail="Files must be 10 MB or smaller.")
+        try:
+            result = extract_text(file.filename or "", data)
+        except ExtractionError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"title": result.title, "content": result.text, "kind": result.kind,
+                "pages": result.pages, "words": result.words}
+
     @app.post("/api/documents", status_code=201)
     def add_document(body: DocumentBody, principal: Principal = Depends(active_user)):
         require_admin(principal)
@@ -224,8 +240,8 @@ def create_app(settings: Settings | None = None, *, chains: Chains | None = None
             raise HTTPException(status_code=422, detail="Enter a single-line title without colons.")
         if not content:
             raise HTTPException(status_code=422, detail="Document content cannot be empty.")
-        if len(content.encode("utf-8")) > 200_000:
-            raise HTTPException(status_code=413, detail="Documents must be 200 KB or smaller.")
+        if len(content) > MAX_TEXT_CHARS:
+            raise HTTPException(status_code=413, detail="Documents must be 1 MB of text or smaller.")
         if body.department not in DEPARTMENTS or body.department not in principal.departments:
             raise HTTPException(status_code=422, detail="Select a valid department.")
 
