@@ -273,3 +273,48 @@ def test_failed_sign_ins_for_other_emails_never_lock_out_a_real_account(client):
         assert login(client, "alice@acme.test", "wrong").status_code == 401
     assert login(client, "alice@acme.test").status_code == 429
     assert login(client, "ada@acme.test").status_code == 200  # a different account is unaffected
+
+
+def test_admin_can_limit_an_uploaded_document_to_certain_roles(make_client, tmp_path):
+    client = make_client(data_dir=tmp_path / "documents", chroma_dir=tmp_path / "chroma")
+    login(client, "ada@acme.test")
+    payload = {"title": "Bonus Pool Notes", "department": "general", "roles": ["finance"],
+               "content": "The 2027 bonus pool is 1.2 million USD and is split by the finance committee."}
+    created = client.post("/api/documents", json=payload)
+    assert created.status_code == 201 and created.json()["roles"] == ["admin", "finance"]
+    assert client.get("/api/documents").json()["documents"][0]["roles"] == ["admin", "finance"]
+    assert "roles: admin, finance" in next((tmp_path / "uploads" / "acme").glob("*.md")).read_text()
+
+    question = "What is the 2027 bonus pool split by the finance committee?"
+    cited = lambda events: [c["title"] for c in events[-1].get("citations", [])]
+    assert "Bonus Pool Notes" in cited(ask(client, question)[1])  # admin
+
+    for email, expected in [("felix@acme.test", True), ("hannah@acme.test", False), ("alice@acme.test", False)]:
+        client.post("/api/auth/logout")
+        login(client, email)
+        _, events = ask(client, question)
+        assert ("Bonus Pool Notes" in json.dumps(events)) is expected, email
+
+
+def test_upload_rejects_unknown_roles_and_roles_that_cannot_read_the_department(make_client, tmp_path):
+    client = make_client(data_dir=tmp_path / "documents", chroma_dir=tmp_path / "chroma")
+    login(client, "ada@acme.test")
+    base = {"title": "Notes", "department": "finance", "content": "text"}
+    assert client.post("/api/documents", json={**base, "roles": ["interns"]}).status_code == 422
+    assert client.post("/api/documents", json={**base, "roles": ["employee"]}).status_code == 422
+    assert client.get("/api/documents").json()["documents"] == []
+    assert not list((tmp_path / "uploads").glob("**/*.md"))  # nothing half-written
+
+
+def test_a_role_limited_upload_keeps_its_limit_after_a_restart_from_the_database(settings, tmp_path):
+    from app.ingest import load_persisted_documents
+
+    rows = [{"id": "d1", "tenant": "acme", "title": "Quiet Plan", "department": "general",
+             "content": "The plan is secret.", "roles": "admin,hr"}]
+    chunk = load_persisted_documents(rows)[0]
+    assert chunk.metadata["restricted"] is True and chunk.metadata["role_hr"] is True
+    assert "role_finance" not in chunk.metadata
+    rows[0]["roles"] = ""  # rows written before this feature existed have no list: whole department
+    assert load_persisted_documents(rows)[0].metadata["restricted"] is False
+    rows[0].pop("roles")
+    assert load_persisted_documents(rows)[0].metadata["restricted"] is False

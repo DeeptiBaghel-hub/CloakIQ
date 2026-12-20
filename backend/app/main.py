@@ -21,7 +21,7 @@ from .graph import build_graph
 from .ingest import ingest, load_documents, open_store
 from .retriever import PermissionAwareRetriever
 from .security import (AUDIT_ROLES, COOKIE_NAME, DEPARTMENTS, ROLE_DEPARTMENTS, TOKEN_TTL_SECONDS, Principal,
-                       create_token, hash_password, read_token_claims, verify_password)
+                       create_token, hash_password, normalize_roles, read_token_claims, verify_password)
 from .seed import seed_demo_users
 from .service import stream_answer
 
@@ -39,6 +39,7 @@ class DocumentBody(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     department: str = Field(min_length=1, max_length=32)
     content: str = Field(min_length=1, max_length=200_000)
+    roles: list[str] = Field(default_factory=list, max_length=4)  # optional: narrow it to these roles (+ admins)
 
 
 class UserCreateBody(BaseModel):
@@ -204,7 +205,8 @@ def create_app(settings: Settings | None = None, *, chains: Chains | None = None
 
     def uploaded_documents(principal: Principal) -> list[dict]:
         return [
-            {"id": row["id"], "title": row["title"], "department": row["department"]}
+            {"id": row["id"], "title": row["title"], "department": row["department"],
+             "roles": [r for r in (row.get("roles") or "").split(",") if r]}
             for row in db.list_documents(principal.tenant)
         ]
 
@@ -227,13 +229,20 @@ def create_app(settings: Settings | None = None, *, chains: Chains | None = None
         if body.department not in DEPARTMENTS or body.department not in principal.departments:
             raise HTTPException(status_code=422, detail="Select a valid department.")
 
+        try:
+            roles = normalize_roles(body.roles, body.department)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid role list: {exc}.") from exc
+
         document_id = str(uuid.uuid4())
         directory = settings.db_path.parent / "uploads" / principal.tenant
         path = directory / f"{document_id}.md"
         source = f"{principal.tenant}/uploads/{document_id}.md"
         directory.mkdir(parents=True, exist_ok=True)
         path.write_text(
-            f"---\ntitle: {title}\ndepartment: {body.department}\n---\n\n{content}\n",
+            f"---\ntitle: {title}\ndepartment: {body.department}\n"
+            + (f"roles: {', '.join(roles)}\n" if roles else "")
+            + f"---\n\n{content}\n",
             encoding="utf-8",
         )
         try:
@@ -247,12 +256,12 @@ def create_app(settings: Settings | None = None, *, chains: Chains | None = None
                 raise ValueError("The uploaded document did not produce any indexable content.")
             ids = [f"{source}#{chunk.metadata['chunk']}" for chunk in document_chunks]
             app.state.store.add_documents(document_chunks, ids=ids)
-            db.create_document(document_id, principal.tenant, title, body.department, content)
+            db.create_document(document_id, principal.tenant, title, body.department, content, ",".join(roles))
         except Exception:
             app.state.store.delete(where={"source": source})
             path.unlink(missing_ok=True)
             raise
-        return {"id": document_id, "title": title, "department": body.department}
+        return {"id": document_id, "title": title, "department": body.department, "roles": roles}
 
     @app.delete("/api/documents/{document_id}", status_code=204)
     def remove_document(document_id: uuid.UUID, principal: Principal = Depends(active_user)):

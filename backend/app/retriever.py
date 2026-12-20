@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from langchain_core.documents import Document
 
-from .security import Principal
+from .security import Principal, may_read, role_key
 
 
 class PermissionAwareRetriever:
-    """Filters INSIDE the vector search (tenant + allowed departments), so a document the user may not read is
+    """Filters INSIDE the vector search (tenant + allowed departments + the document's own role list), so a document the user may not read is
     never a candidate: it cannot be retrieved, graded, summarised, or leak into a prompt.
 
     Post-filtering the results afterwards would be weaker (it can return too few results, and the forbidden text
@@ -28,6 +28,8 @@ class PermissionAwareRetriever:
             "$and": [
                 {"tenant": principal.tenant},
                 {"department": {"$in": list(principal.departments)}},
+                # per-document access list: unrestricted documents, or ones that name this person's role
+                {"$or": [{"restricted": False}, {role_key(principal.role): True}]},
             ]
         }
 
@@ -37,7 +39,7 @@ class PermissionAwareRetriever:
             return []
         docs = self.store.similarity_search(query, k=self.k, filter=self.build_filter(principal))
         for doc in docs:  # defence in depth: never trust the filter alone
-            if doc.metadata.get("tenant") != principal.tenant or doc.metadata.get("department") not in principal.departments:
+            if not may_read(principal, doc.metadata):
                 raise PermissionError(
                     f"Retriever returned {doc.metadata.get('source')} to {principal.email}, who may not read it."
                 )

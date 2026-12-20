@@ -6,21 +6,19 @@ from app.db import Database
 from app.embeddings import HashingEmbeddings
 from app.ingest import ingest, open_store
 from app.neon import NeonVectorStore
+from app.retriever import PermissionAwareRetriever
 
 
 def test_neon_acl_query_is_tenant_and_department_scoped(people):
     principal = people["alice"]
-    where = {
-        "$and": [
-            {"tenant": principal.tenant},
-            {"department": {"$in": list(principal.departments)}},
-        ]
-    }
 
-    clause, params = NeonVectorStore._acl_filter(where)
+    clause, params = NeonVectorStore._acl_filter(PermissionAwareRetriever.build_filter(principal))
 
-    assert clause == "metadata->>'tenant' = %s AND metadata->>'department' = ANY(%s)"
-    assert params == [principal.tenant, list(principal.departments)]
+    assert clause == (
+        "metadata->>'tenant' = %s AND metadata->>'department' = ANY(%s) "
+        "AND (metadata->>'restricted' = 'false' OR metadata->>%s = 'true')"
+    )
+    assert params == [principal.tenant, list(principal.departments), "role_employee"]
 
 
 @pytest.mark.parametrize("where", [
@@ -29,6 +27,17 @@ def test_neon_acl_query_is_tenant_and_department_scoped(people):
     {"$and": [{"tenant": "acme"}]},
     {"$and": [{"tenant": "acme"}, {"department": {"$in": []}}]},
     {"$and": [{"tenant": "acme"}, {"department": {"$in": ["engineering"], "not": "allowed"}}]},
+    # the per-document role clause is mandatory: a caller that forgets it must get nothing, not restricted documents
+    {"$and": [{"tenant": "acme"}, {"department": {"$in": ["engineering"]}}]},
+    # ...and only the exact shape is accepted
+    {"$and": [{"tenant": "acme"}, {"department": {"$in": ["engineering"]}},
+              {"$or": [{"restricted": True}, {"role_employee": True}]}]},
+    {"$and": [{"tenant": "acme"}, {"department": {"$in": ["engineering"]}},
+              {"$or": [{"restricted": False}, {"role_employee": False}]}]},
+    {"$and": [{"tenant": "acme"}, {"department": {"$in": ["engineering"]}},
+              {"$or": [{"restricted": False}, {"x'; DROP TABLE users; --": True}]}]},
+    {"$and": [{"tenant": "acme"}, {"department": {"$in": ["engineering"]}},
+              {"$or": [{"restricted": False}, {"role_employee": True, "role_admin": True}]}]},
 ])
 def test_neon_acl_filter_fails_closed_for_invalid_or_empty_filters(where):
     assert NeonVectorStore._acl_filter(where) == ("FALSE", [])
@@ -62,19 +71,15 @@ def test_neon_retrieval_sends_acl_predicates_to_postgres(monkeypatch, people):
     store.embeddings = HashingEmbeddings()
     store.dimensions = 1024
     principal = people["alice"]
-    where = {
-        "$and": [
-            {"tenant": principal.tenant},
-            {"department": {"$in": list(principal.departments)}},
-        ]
-    }
+    where = PermissionAwareRetriever.build_filter(principal)
 
     results = store.similarity_search("engineering", filter=where)
 
     assert len(results) == 1
     assert "metadata->>'tenant' = %s" in connection.query
     assert "metadata->>'department' = ANY(%s)" in connection.query
-    assert connection.params[:3] == ["clearance_hashing", "acme", ["general", "engineering"]]
+    assert "metadata->>'restricted' = 'false' OR metadata->>%s = 'true'" in connection.query
+    assert connection.params[:4] == ["clearance_hashing", "acme", ["general", "engineering"], "role_employee"]
 
 
 def test_neon_vector_literal_checks_dimensions_and_finite_values():
@@ -124,3 +129,17 @@ def test_ingest_restores_uploaded_chunks_from_persistent_document_rows(settings,
     assert first_count == 1
     assert second_count == 0
     assert results[0].metadata["source"] == "acme/uploads/persisted-doc.md"
+
+
+def test_an_existing_sqlite_database_gains_the_roles_column_without_losing_documents(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as conn:  # the schema as it was before per-document roles existed
+        conn.execute("CREATE TABLE documents (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, title TEXT NOT NULL, "
+                     "department TEXT NOT NULL, content TEXT NOT NULL)")
+        conn.execute("INSERT INTO documents VALUES ('old', 'acme', 'Old doc', 'hr', 'content')")
+    database = Database(path)
+    assert database.list_documents("acme")[0]["roles"] == ""
+    database.create_document("new", "acme", "New doc", "hr", "content", "admin,hr")
+    assert {d["id"]: d["roles"] for d in database.list_documents("acme")} == {"old": "", "new": "admin,hr"}

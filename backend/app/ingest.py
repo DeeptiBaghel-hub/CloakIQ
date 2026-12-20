@@ -11,7 +11,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from .config import Settings
 from .embeddings import get_embeddings
-from .security import DEPARTMENTS
+from .security import DEPARTMENTS, access_metadata, normalize_roles
 
 _FRONT_MATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 
@@ -51,6 +51,10 @@ def load_documents(data_dir: Path, uploads_dir: Path | None = None) -> list[Docu
                     raise ValueError(f"{path}: unknown department {department!r}; expected one of {sorted(DEPARTMENTS)}")
                 if not meta.get("title"):
                     raise ValueError(f"{path}: missing title")
+                try:
+                    roles = normalize_roles(meta.get("roles", "").split(","), department)
+                except ValueError as exc:
+                    raise ValueError(f"{path}: {exc}") from exc
                 for i, piece in enumerate(splitter.split_text(body)):
                     chunks.append(
                         Document(
@@ -64,10 +68,20 @@ def load_documents(data_dir: Path, uploads_dir: Path | None = None) -> list[Docu
                                     f"{path.relative_to(tenant_dir).as_posix()}"
                                 ),
                                 "chunk": i,
+                                **access_metadata(roles),
                             },
                         )
                     )
     return chunks
+
+
+# Bump when the chunk metadata the filters rely on changes: a new name means a clean re-index on startup
+# (chunks written by an older version would otherwise be invisible to the new filter).
+COLLECTION_VERSION = "v2"
+
+
+def collection_name(settings: Settings) -> str:
+    return f"clearance_{settings.embeddings}_{COLLECTION_VERSION}"
 
 
 def open_store(settings: Settings, embeddings: Embeddings | None = None):
@@ -78,7 +92,7 @@ def open_store(settings: Settings, embeddings: Embeddings | None = None):
         dimensions = getattr(embedding_function, "dim", settings.vector_dimensions)
         return NeonVectorStore(
             settings.database_url,
-            f"clearance_{settings.embeddings}",
+            collection_name(settings),
             embedding_function,
             dimensions,
         )
@@ -86,7 +100,7 @@ def open_store(settings: Settings, embeddings: Embeddings | None = None):
 
     # The collection name includes the embedding type: vectors from different models are not comparable.
     return Chroma(
-        collection_name=f"clearance_{settings.embeddings}",
+        collection_name=collection_name(settings),
         embedding_function=embedding_function,
         persist_directory=str(settings.chroma_dir),
         collection_metadata={"hnsw:space": "cosine"},
@@ -99,6 +113,7 @@ def load_persisted_documents(rows: list[dict]) -> list[Document]:
     for row in rows:
         if row["department"] not in DEPARTMENTS or not row["title"]:
             raise ValueError(f"Invalid persisted document metadata for {row['id']}.")
+        roles = normalize_roles((row.get("roles") or "").split(","), row["department"])
         for i, piece in enumerate(splitter.split_text(row["content"])):
             chunks.append(Document(
                 page_content=piece,
@@ -108,6 +123,7 @@ def load_persisted_documents(rows: list[dict]) -> list[Document]:
                     "title": row["title"],
                     "source": f"{row['tenant']}/uploads/{row['id']}.md",
                     "chunk": i,
+                    **access_metadata(roles),
                 },
             ))
     return chunks

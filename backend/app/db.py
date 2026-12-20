@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS documents (
     tenant TEXT NOT NULL,
     title TEXT NOT NULL,
     department TEXT NOT NULL,
-    content TEXT NOT NULL
+    content TEXT NOT NULL,
+    roles TEXT NOT NULL DEFAULT ''   -- comma-separated roles allowed to read it; empty = whole department
 );
 CREATE INDEX IF NOT EXISTS idx_documents_tenant ON documents (tenant);
 """
@@ -59,6 +60,9 @@ class Database:
                 )
             if "session_version" not in columns:
                 conn.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0")
+            doc_columns = {row["name"] for row in conn.execute("PRAGMA table_info(documents)")}
+            if "roles" not in doc_columns:
+                conn.execute("ALTER TABLE documents ADD COLUMN roles TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
@@ -107,18 +111,18 @@ class Database:
         return [dict(row) for row in rows]
 
     def create_document(
-        self, document_id: str, tenant: str, title: str, department: str, content: str
+        self, document_id: str, tenant: str, title: str, department: str, content: str, roles: str = ""
     ) -> None:
         with self._conn() as c:
             c.execute(
-                "INSERT INTO documents (id, tenant, title, department, content) VALUES (?,?,?,?,?)",
-                (document_id, tenant, title, department, content),
+                "INSERT INTO documents (id, tenant, title, department, content, roles) VALUES (?,?,?,?,?,?)",
+                (document_id, tenant, title, department, content, roles),
             )
 
     def list_documents(self, tenant: str) -> list[dict[str, Any]]:
         with self._conn() as c:
             rows = c.execute(
-                "SELECT id, tenant, title, department, content FROM documents "
+                "SELECT id, tenant, title, department, content, roles FROM documents "
                 "WHERE tenant = ? ORDER BY title COLLATE NOCASE",
                 (tenant,),
             ).fetchall()
@@ -127,7 +131,7 @@ class Database:
     def list_all_documents(self) -> list[dict[str, Any]]:
         with self._conn() as c:
             rows = c.execute(
-                "SELECT id, tenant, title, department, content FROM documents ORDER BY tenant, title"
+                "SELECT id, tenant, title, department, content, roles FROM documents ORDER BY tenant, title"
             ).fetchall()
         return [dict(row) for row in rows]
 

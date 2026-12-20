@@ -18,6 +18,46 @@ ROLE_DEPARTMENTS: dict[str, tuple[str, ...]] = {
     "admin": ("general", "engineering", "hr", "finance"),
 }
 DEPARTMENTS = frozenset(d for depts in ROLE_DEPARTMENTS.values() for d in depts)
+
+
+# ---- per-document access lists ----
+# A document may optionally name the roles allowed to read it (`roles: hr, finance` in its front matter).
+# That narrows the department rule; it never widens it. Admins are always on the list so a restricted document can
+# never become unreachable for the people who run the company. No list = everyone cleared for the department.
+def role_key(role: str) -> str:
+    return f"role_{role}"
+
+
+def normalize_roles(roles, department: str) -> list[str]:
+    """Validate a document's role list. Unknown roles, or roles that cannot read the department anyway, are
+    rejected loudly (a typo here would otherwise silently hide or expose a document)."""
+    wanted = sorted({str(r).strip().lower() for r in roles if str(r).strip()})
+    if not wanted:
+        return []
+    for role in wanted:
+        if role not in ROLE_DEPARTMENTS:
+            raise ValueError(f"unknown role {role!r}; expected one of {sorted(ROLE_DEPARTMENTS)}")
+        if department not in ROLE_DEPARTMENTS[role]:
+            raise ValueError(f"role {role!r} cannot read the {department!r} department, so listing it has no effect")
+    return sorted(set(wanted) | {"admin"})
+
+
+def access_metadata(roles: list[str]) -> dict:
+    """The chunk metadata the vector search filters on: one boolean per allowed role (vector stores cannot filter
+    on list membership) plus a `restricted` flag. `roles` itself is only for display."""
+    meta: dict = {"restricted": bool(roles), "roles": ",".join(roles)}
+    for role in roles:
+        meta[role_key(role)] = True
+    return meta
+
+
+def may_read(principal: "Principal", metadata: dict) -> bool:
+    """The single rule for 'may this person read this chunk?' (used by the retriever's independent safety check)."""
+    if not principal.tenant or metadata.get("tenant") != principal.tenant:
+        return False
+    if metadata.get("department") not in principal.departments:
+        return False
+    return (not metadata.get("restricted", True)) or metadata.get(role_key(principal.role)) is True
 AUDIT_ROLES = frozenset({"admin"})  # who may read the audit log
 COOKIE_NAME = "cl_token"
 TOKEN_TTL_SECONDS = 8 * 60 * 60

@@ -27,7 +27,7 @@ def test_demo_mode_ignores_an_embeddings_setting_that_does_not_match_its_offline
     app = create_app(replace(settings, embeddings="openai"))
     client = TestClient(app)
     assert client.get("/api/ready").json() == {"ok": True, "llmMode": "demo"}
-    assert app.state.store._collection.name == "clearance_hashing"
+    assert app.state.store._collection.name == "clearance_hashing_v2"
     assert client.post("/api/auth/login", json={"email": "alice@acme.test", "password": "test-password-123"}).status_code == 200
     r = client.post("/api/chat", json={"question": "Hiring process for engineers?"})
     events = [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]

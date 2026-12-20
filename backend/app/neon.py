@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import time
 from typing import Any
 
@@ -52,8 +53,10 @@ class NeonDatabase:
                     tenant TEXT NOT NULL,
                     title TEXT NOT NULL,
                     department TEXT NOT NULL,
-                    content TEXT NOT NULL
+                    content TEXT NOT NULL,
+                    roles TEXT NOT NULL DEFAULT ''
                 )""",
+                "ALTER TABLE documents ADD COLUMN IF NOT EXISTS roles TEXT NOT NULL DEFAULT ''",
                 "CREATE INDEX IF NOT EXISTS idx_documents_tenant ON documents (tenant)",
             )
             for statement in statements:
@@ -142,18 +145,18 @@ class NeonDatabase:
         return row["count"]
 
     def create_document(
-        self, document_id: str, tenant: str, title: str, department: str, content: str
+        self, document_id: str, tenant: str, title: str, department: str, content: str, roles: str = ""
     ) -> None:
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO documents (id, tenant, title, department, content) VALUES (%s,%s,%s,%s,%s)",
-                (document_id, tenant, title, department, content),
+                "INSERT INTO documents (id, tenant, title, department, content, roles) VALUES (%s,%s,%s,%s,%s,%s)",
+                (document_id, tenant, title, department, content, roles),
             )
 
     def list_documents(self, tenant: str) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT id, tenant, title, department, content FROM documents "
+                "SELECT id, tenant, title, department, content, roles FROM documents "
                 "WHERE tenant = %s ORDER BY title",
                 (tenant,),
             ).fetchall()
@@ -162,7 +165,7 @@ class NeonDatabase:
     def list_all_documents(self) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT id, tenant, title, department, content FROM documents ORDER BY tenant, title"
+                "SELECT id, tenant, title, department, content, roles FROM documents ORDER BY tenant, title"
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -221,11 +224,14 @@ class NeonVectorStore:
 
     @staticmethod
     def _acl_filter(where: dict | None) -> tuple[str, list[Any]]:
-        """Translate only the retriever's tenant + department filter; reject unknown shapes."""
+        """Translate only the retriever's exact filter (tenant + departments + per-document roles).
+
+        Any other shape, a missing term, or an empty list is rejected with FALSE (no rows): a caller that forgets
+        the role clause must get nothing, never role-restricted documents.
+        """
         try:
-            terms = where["$and"]
-            values = {}
-            for term in terms:
+            values: dict[str, Any] = {}
+            for term in where["$and"]:
                 if set(term) == {"tenant"} and isinstance(term["tenant"], str):
                     values["tenant"] = term["tenant"]
                 elif set(term) == {"department"} and set(term["department"]) == {"$in"}:
@@ -233,13 +239,23 @@ class NeonVectorStore:
                     if not isinstance(departments, list) or not all(isinstance(d, str) for d in departments):
                         raise ValueError
                     values["departments"] = departments
+                elif set(term) == {"$or"}:
+                    unrestricted, role_term = term["$or"]
+                    if unrestricted != {"restricted": False} or len(role_term) != 1:
+                        raise ValueError
+                    (key, flag), = role_term.items()
+                    if flag is not True or not re.fullmatch(r"role_[a-z0-9_]{1,32}", key):
+                        raise ValueError
+                    values["role_key"] = key
                 else:
                     raise ValueError
-            if set(values) != {"tenant", "departments"} or not values["tenant"] or not values["departments"]:
+            if set(values) != {"tenant", "departments", "role_key"} or not values["tenant"] or not values["departments"]:
                 return "FALSE", []
-            return "metadata->>'tenant' = %s AND metadata->>'department' = ANY(%s)", [
-                values["tenant"], values["departments"]
-            ]
+            return (
+                "metadata->>'tenant' = %s AND metadata->>'department' = ANY(%s) "
+                "AND (metadata->>'restricted' = 'false' OR metadata->>%s = 'true')",
+                [values["tenant"], values["departments"], values["role_key"]],
+            )
         except (KeyError, TypeError, ValueError):
             return "FALSE", []
 
