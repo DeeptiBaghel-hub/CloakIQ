@@ -85,7 +85,9 @@ The loops are bounded, so the agent cannot run forever or spend unlimited tokens
 |---|---|---|
 | Permissions | For **every user x every document chunk** (246 combinations): never returns something they may not read, and never hides something they may, including per-document role lists. Tenant isolation, fail-closed cases, multi-chunk documents, role-list validation, a deliberately leaky store caught by the safety check | 21 |
 | Agent control flow | Routing, the rewrite loop, giving up after the limit, redrafting on failed fact-check, and that **no forbidden text is ever shown to any model** (with a control proving the check is not vacuous), plus the streaming service, audit trail and error logging | 16 |
-| API | Login, cookies, lockout (and that probing other emails never locks a real account), tampered/expired/`alg:none` tokens, SSE streaming, rate limit, admin-only audit scoped per company, uploads with role lists, admin-only file extraction | 24 |
+| API | Login, cookies, lockout (and that probing other emails never locks a real account), tampered/expired/`alg:none` tokens, SSE streaming, rate limit, admin-only audit scoped per company, uploads with role lists, admin-only file extraction, the hourly and whole-deployment daily question caps | 26 |
+| Real-model wiring | The model is built in one place with timeouts and retries; an alternative provider URL is passed through; real mode refuses to start without a key; settings come from the environment | 4 |
+| Real mode end to end | The real-model code path (OpenAI client, structured outputs, the whole agent, streaming) runs against a local rule-based stand-in for the OpenAI API, which records every prompt: restricted text is never sent to the model (and is sent when the person is cleared, so the check is not vacuous); a model outage shows no internals or key | 3 |
 | File upload | Real PDF and Word files built inside the tests: text, headings and tables are extracted; fake PDFs, fake Word files, zip bombs, scanned and password-protected PDFs, oversized or over-long files and bad encodings are refused; the converter writes documents that ingestion accepts | 22 |
 | Prompts and security helpers | Chains wired correctly, document text treated as data (and unable to forge or close the `<document>` wrapper), token and password handling | 13 |
 | Demo mode | The scripted public-demo model routes real questions to retrieval (not just greetings) and stays on its offline embeddings | 13 |
@@ -95,7 +97,7 @@ The loops are bounded, so the agent cannot run forever or spend unlimited tokens
 | Frontend | Streaming parser edge cases (chunk boundaries, malformed events), readable API error messages, which files the upload page accepts | 12 |
 | Browser end-to-end | Real React app and real API in Chromium: sign in, ask, refusal, switching users, tenant isolation, audit log, dark mode, mobile (`e2e/journey.py`) | 26 checks |
 
-All 129 backend tests run **without an API key** using scripted stand-ins for the LLM. I also **mutation-tested** the suite: deliberately removing the department filter, the tenant filter, the per-document role clause (in the Chroma filter, the safety check and the Neon SQL), the fail-closed guard, and the audit tenant scope each made tests fail, so the tests do catch real permission bugs.
+All 138 backend tests run **without an API key** using scripted stand-ins for the LLM. I also **mutation-tested** the suite: deliberately removing the department filter, the tenant filter, the per-document role clause (in the Chroma filter, the safety check and the Neon SQL), the fail-closed guard, and the audit tenant scope each made tests fail, so the tests do catch real permission bugs.
 
 ## Evaluation
 
@@ -165,42 +167,46 @@ The command prompts for a password and requires at least 12 characters. The firs
 
 For a real organization, disable demo users (`SEED_DEMO_USERS=0`) and provision the initial admin against the same production database. With Neon, set `DATABASE_URL` in the trusted shell so `python -m app.bootstrap_admin` writes to the hosted database; without it, the command only writes to local SQLite.
 
-No OpenAI key yet? Run the whole stack with a scripted stand-in model (real app, fake LLM): `cd backend && uvicorn e2e_server:app --app-dir tests --port 8000`.
+No OpenAI key yet? Run the whole stack with a scripted stand-in model (real app, fake LLM, for trying the interface only): `cd backend && uvicorn e2e_server:app --app-dir tests --port 8000`.
 
-## Deploy a free demo
+## Deploy it for real (real model, free hosting)
 
-The public demo can run without an OpenAI API key. Set these environment variables on Render:
+The checked-in [render.yaml](render.yaml) runs the **real model** (`gpt-4o-mini` with `text-embedding-3-small`), not the scripted one. Hosting is free (Neon, Render, Vercel); you pay only OpenAI, which for a portfolio-sized project is cents. Each question makes about four small model calls, so expect roughly a tenth of a cent to a cent per question (check OpenAI's current prices).
 
-```text
-LLM_MODE=demo
-EMBEDDINGS=hashing
-JWT_SECRET=<random string of at least 32 characters>
-COOKIE_SECURE=1
-SEED_DEMO_USERS=1
-DEMO_PASSWORD=<strong password for fictional demo accounts only>
-```
+**Cost protection is built in.** `RATE_LIMIT_PER_HOUR` (30) limits each person, `DAILY_QUESTION_LIMIT` (200) limits the whole deployment per rolling 24 hours, and the OpenAI key lives only on the server. Also set a **monthly spending limit** in your OpenAI account dashboard as a last line of defence.
 
-`LLM_MODE=demo` (the app then shows a "Demo mode" banner so nobody mistakes it for a real LLM) uses a deterministic stand-in model and `EMBEDDINGS=hashing` uses the offline embedding model. This is suitable for a live portfolio demo, but it is not real-model retrieval-quality evaluation.
-The checked-in Render blueprint defaults to `SEED_DEMO_USERS=0` and does not create shared demo logins. Keep that setting for your company-specific deployment. Only turn demo seeding on for a public demo with fictional documents and a non-default password.
+1. **Database.** Create a Neon project (the Free plan has no credit card requirement and includes `pgvector`; see [Neon pricing](https://neon.com/pricing)). Copy the **pooled** connection string. Keep it secret: never commit it or put it in Vercel.
+2. **Create your private company account** from your own computer, pointed at that database. There is no public signup, so this is how the first admin exists:
 
-1. Create a Neon project on its Free plan. Neon currently lists the Free plan as permanent, **no credit card required**, with 1 GB Postgres storage per project and `pgvector` available. See [Neon pricing](https://neon.com/pricing).
-2. Copy the **pooled** Neon connection string and add it as `DATABASE_URL` in the Render service's environment. Keep it secret; do not commit it or put it in Vercel. Render's free filesystem is ephemeral, so the app switches to Neon for users, audit records, uploaded document text, and vectors when this variable is set.
-3. Keep `EMBEDDINGS=hashing` and `VECTOR_DIMENSIONS=1024` for a no-model-cost portfolio demo. For `text-embedding-3-small`, use `EMBEDDINGS=openai`, set `OPENAI_API_KEY` on Render, and use `VECTOR_DIMENSIONS=1536`; model API usage is billed separately.
-4. Deploy the backend with [render.yaml](render.yaml), then replace `YOUR-RENDER-SERVICE.onrender.com` in [frontend/vercel.json](frontend/vercel.json) with the actual Render hostname. (The root-level [vercel.json](vercel.json) is also kept in sync for deployments configured with the repository root.)
-5. Import the repository into Vercel as a React/Vite project with `frontend` as the root directory. Keep `/api` relative so the Vercel rewrite sends requests to Render. For a public demo with seeded accounts, also set `VITE_SHOW_DEMO_ACCOUNTS=1` (and `VITE_DEMO_PASSWORD` if you changed `DEMO_PASSWORD`) in Vercel so the sign-in page lists them; leave both unset for a real deployment.
+   ```bash
+   cd backend
+   DATABASE_URL="<neon connection string>" python -m app.bootstrap_admin --tenant my-company --name "Your Name" --email you@example.com
+   # Windows PowerShell:  $env:DATABASE_URL="<neon connection string>"; python -m app.bootstrap_admin ...
+   ```
 
-Neon's free database is suitable for a small demo, not a production company workload: it can scale to zero after inactivity and has no uptime SLA or free automated backups. Render's free API also sleeps and loses local files on restarts; Neon preserves the application data. Do not upload sensitive company data to a public demo.
+   Choose a password of 12+ characters; you must change it at first sign-in. The tenant is a lowercase company id.
+3. **Backend.** Create a Render **Blueprint** from this repository. In the dashboard set `OPENAI_API_KEY` and `DATABASE_URL`. When it is live, open `https://<your-service>.onrender.com/api/ready`: it must show `"llmMode":"openai"`.
+4. **Website.** Replace `YOUR-RENDER-SERVICE.onrender.com` in [frontend/vercel.json](frontend/vercel.json) (and the root [vercel.json](vercel.json)) with your Render hostname, commit, and push. Import the repository into Vercel with `frontend` as the root directory. Do not set any `VITE_` variable for a private deployment.
+5. **Use it.** Sign in, change your password, open **Documents** and upload your real PDFs or Word files, then ask real questions. Use **Team** to create accounts for other people: the app shows a one-time temporary password that you share securely, and they must change it at first sign-in. There is no email sending.
+6. **Measure it.** Follow [docs/real-data-testing.md](docs/real-data-testing.md), then commit the report it writes and put the real numbers in the Evaluation table above.
 
-To add a real model later:
+### Optional: a try-it-now demo on the same real model
 
-```text
-LLM_MODE=openai
-OPENAI_API_KEY=<server-side key only>
-EMBEDDINGS=openai
-OPENAI_MODEL=gpt-4o-mini
-```
+Set `SEED_DEMO_USERS=1` and a non-default `DEMO_PASSWORD` on Render, and `VITE_SHOW_DEMO_ACCOUNTS=1` plus `VITE_DEMO_PASSWORD=<the same password>` on Vercel. Visitors can then sign in as the fictional Acme and Globex users and talk to the real model about fictional documents. Companies are isolated, so these shared accounts cannot reach your private company's documents. Remember the password is visible to anyone who opens the site, so treat that demo as public, keep documents fictional, and rely on the daily cap. Anyone could use the shared admin account to upload junk to the demo tenants; remove it from **Documents** or change the password and redeploy.
 
-Never add `OPENAI_API_KEY` to a Vite variable or commit a `.env` file. Vite variables are visible to browser users.
+### Optional: another model provider (for example one with a free tier)
+
+Set `OPENAI_BASE_URL=<the provider's OpenAI-compatible URL>`, `OPENAI_API_KEY=<that provider's key>`, `OPENAI_MODEL=<its model name>` and `EMBEDDINGS=hashing` with `VECTOR_DIMENSIONS=1024` (otherwise embeddings are still requested from OpenAI). The agent needs a model that supports structured (JSON-schema or tool) output. This path is supported by the code and unit-tested for how it is configured, but I have not run it against any provider, and the offline embeddings only capture word overlap.
+
+### Optional: free scripted demo (no key)
+
+`LLM_MODE=demo` with `EMBEDDINGS=hashing` runs a deterministic stand-in model and shows a "Demo mode" banner. It is not a real model and says nothing about answer quality; use it only to try the interface or for CI.
+
+### Limits to be honest about
+
+Neon's free database can scale to zero after inactivity and has no uptime SLA or free automated backups. Render's free API sleeps when idle (the first request takes about 30 seconds) and loses local files on restart; Neon keeps the application data. Do not upload sensitive company data to a public deployment.
+
+Never add `OPENAI_API_KEY` to a Vite variable or commit a `.env` file: anything in a Vite variable is visible to browser users.
 
 ## Project layout
 
@@ -208,7 +214,7 @@ Never add `OPENAI_API_KEY` to a Vite variable or commit a `.env` file. Vite vari
 backend/app/       config, security (roles -> departments), db/neon (users + audit + pgvector), ingest, extract (PDF/Word/text), convert (CLI), retriever,
                    chains (LLM calls), graph (LangGraph agent), service (streaming + audit), main (API)
 backend/data/      fictional documents: <company>/<name>.md with title + department (+ optional roles) front matter
-backend/tests/     129 tests, no API key needed
+backend/tests/     138 tests, no API key needed
 backend/evals/     retrieval + access-control eval, and the whole-agent answer eval
 frontend/          React + Vite (live trace, citations, clearance panel, audit view, dark mode)
 e2e/journey.py     browser end-to-end test
@@ -216,7 +222,7 @@ e2e/journey.py     browser end-to-end test
 
 ## Honest limitations
 
-- **Not yet run against a live OpenAI model.** Control flow, permissions, API, and UI are tested; the *quality* of the prompts and of the LLM grader and fact-checker on a real model is not. `python -m evals.run_answers --mode openai --report docs/eval-gpt-4o-mini.md` measures it in one command; until that report is committed, treat real-model quality as unmeasured.
+- **Not yet run against a live OpenAI model.** Control flow, permissions, API, and UI are tested, and the real-model code path is exercised end to end against a local stand-in for the OpenAI API; but the *quality* of the prompts and of the LLM grader and fact-checker on a real model is not measured. `python -m evals.run_answers --mode openai --report docs/eval-gpt-4o-mini.md` measures it in one command; until that report is committed, treat real-model quality as unmeasured.
 - **The corpus is small and fictional** (41 short documents), and the offline embeddings only capture word overlap. The eval is a regression gate, not a benchmark.
 - **Access is by department plus an optional per-document role list.** Roles are fixed (employee, HR, finance, admin); there are no groups, per-user grants or document owners.
 - **File extraction is text-only.** Scanned PDFs (images of text) are refused because OCR is not supported; two-column layouts, tables, headers and footers come out as plain text and may be jumbled; page numbers are not kept, so citations name the document, not the page. Always read the extraction preview.
@@ -232,7 +238,7 @@ Conversation memory with a LangGraph checkpointer · per-user or group grants ·
 
 - Built a **permission-aware agentic RAG** system with **LangGraph**: a self-correcting agent that routes, retrieves, grades relevance, rewrites failed queries, drafts cited answers and fact-checks them, with bounded retry loops.
 - Enforced **multi-tenant, role-based access (department plus per-document role lists) inside Chroma and pgvector searches** with fail-closed filters and an independent safety check, so unauthorised documents never reach the LLM; added a tenant-scoped **audit log**.
-- Wrote **129 automated tests and two eval harnesses** (retrieval, and the whole agent on 62 questions including 17 access-control traps and 4 "don't make it up" checks) with every user-by-document combination leak-tested; they run in CI without model API keys.
+- Wrote **138 automated tests and two eval harnesses** (retrieval, and the whole agent on 62 questions including 17 access-control traps and 4 "don't make it up" checks) with every user-by-document combination leak-tested; they run in CI without model API keys.
 - Built a **FastAPI + React** app with streaming (SSE) agent traces, cookie-based JWT auth with account lockout, and admin upload of **PDF/Word** documents (hardened against fake files and zip bombs) with per-role access.
 
 ## Interview talking points
