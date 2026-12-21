@@ -106,7 +106,9 @@ def stream_answer(graph, principal: Principal, question: str, db: Database) -> I
     except Exception as exc:  # the audit record must be written even when something breaks
         logger.exception("Answering a question failed")  # full traceback in the server terminal
         yield {"type": "error", "message": "Something went wrong while answering. Please try again."}
-        answer = f"{type(exc).__name__}: {exc}"
+        # only the error type goes to the admin-readable audit log: provider error text can echo parts of an API key
+        # (the full traceback is in the server log)
+        answer = f"Error: {type(exc).__name__}"
     finally:
         db.log_audit(
             tenant=principal.tenant, email=principal.email, role=principal.role, question=question,

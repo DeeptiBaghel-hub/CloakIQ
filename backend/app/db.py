@@ -187,6 +187,10 @@ class Database:
                 "SELECT COUNT(*) FROM audit_log WHERE email = ? AND ts >= ?", (email, time.time() - window_seconds)
             ).fetchone()[0]
 
+    def count_all_recent_questions(self, window_seconds: int = 86400) -> int:
+        with self._conn() as c:
+            return c.execute("SELECT COUNT(*) FROM audit_log WHERE ts >= ?", (time.time() - window_seconds,)).fetchone()[0]
+
 
 def open_database(settings):
     if settings.database_url:

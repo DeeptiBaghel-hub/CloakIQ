@@ -32,6 +32,8 @@ class Settings:
     demo_password: str
     database_url: str | None = None
     vector_dimensions: int = 1024
+    openai_base_url: str | None = None  # any OpenAI-compatible endpoint (e.g. a provider with a free tier)
+    daily_question_limit: int = 300  # whole-deployment cap per rolling 24 hours (protects the API bill); 0 = no cap
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -57,4 +59,6 @@ class Settings:
             vector_dimensions=int(os.getenv(
                 "VECTOR_DIMENSIONS", "1536" if embeddings == "openai" else "1024"
             )),
+            openai_base_url=os.getenv("OPENAI_BASE_URL") or None,
+            daily_question_limit=int(os.getenv("DAILY_QUESTION_LIMIT", "300")),
         )

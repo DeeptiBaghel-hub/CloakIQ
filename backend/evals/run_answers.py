@@ -139,7 +139,7 @@ def build_runtime(mode: str, data_dir: Path | None = None):
     else:
         if not settings.openai_api_key:
             raise SystemExit("OPENAI_API_KEY is not set (put it in backend/.env), or use --mode demo.")
-        from langchain_openai import ChatOpenAI
+        from app.llm import make_llm
 
         settings = replace(settings, embeddings="openai", chroma_dir=scratch / "chroma")
         embeddings = None
@@ -149,7 +149,7 @@ def build_runtime(mode: str, data_dir: Path | None = None):
     if chains is None:
         from app.chains import build_chains
 
-        chains = build_chains(ChatOpenAI(model=model, temperature=0, api_key=settings.openai_api_key))
+        chains = build_chains(make_llm(settings))
     retriever = PermissionAwareRetriever(store, settings.retrieve_k)
     graph = build_graph(retriever, chains, max_rewrites=settings.max_rewrites, max_regenerations=settings.max_regenerations)
     return graph, model, settings.embeddings

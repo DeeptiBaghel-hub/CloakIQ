@@ -371,3 +371,23 @@ def test_only_admins_can_extract_files_and_bad_files_get_clear_errors(make_clien
     assert _extract(client, "huge.pdf", b"%PDF-" + b"0" * 10_000_001).status_code == 413
     assert client.post("/api/documents/extract").status_code == 422  # no file at all
     assert client.get("/api/documents").json()["documents"] == []
+
+
+def test_daily_cap_applies_to_the_whole_deployment_not_just_one_user(make_client):
+    client = make_client(daily_question_limit=3)
+    login(client, "alice@acme.test")
+    assert ask(client)[0].status_code == 200 and ask(client)[0].status_code == 200
+    client.post("/api/auth/logout")
+    login(client, "hannah@acme.test")
+    assert ask(client)[0].status_code == 200  # the third question of the day, from a different person
+    client.post("/api/auth/logout")
+    login(client, "ada@acme.test")
+    blocked = client.post("/api/chat", json={"question": "One more question please"})
+    assert blocked.status_code == 429 and "daily question limit" in blocked.json()["detail"]
+    assert client.get("/api/audit").status_code == 200  # the cap only stops questions, not the rest of the app
+
+
+def test_a_cap_of_zero_means_no_daily_cap(make_client):
+    client = make_client(daily_question_limit=0)
+    login(client, "alice@acme.test")
+    assert all(ask(client)[0].status_code == 200 for _ in range(4))

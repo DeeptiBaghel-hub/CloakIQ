@@ -149,7 +149,7 @@ def test_a_crash_is_still_audited_and_the_user_gets_a_safe_message(retriever, pe
     events = list(stream_answer(graph, people["alice"], "How many PTO days?", db))
     assert events[-1]["type"] == "error" and "model API down" not in events[-1]["message"]  # no internals leaked
     (row,) = db.list_audit("acme")
-    assert row["outcome"] == "error" and "model API down" in row["answer"]
+    assert row["outcome"] == "error" and row["answer"] == "Error: RuntimeError"  # type only; the details stay in the server log
 
 
 def test_citation_snippets_are_clean_previews(retriever, people, tmp_path):

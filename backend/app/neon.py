@@ -144,6 +144,14 @@ class NeonDatabase:
             ).fetchone()
         return row["count"]
 
+    def count_all_recent_questions(self, window_seconds: int = 86400) -> int:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS count FROM audit_log WHERE ts >= EXTRACT(EPOCH FROM NOW()) - %s",
+                (window_seconds,),
+            ).fetchone()
+        return row["count"]
+
     def create_document(
         self, document_id: str, tenant: str, title: str, department: str, content: str, roles: str = ""
     ) -> None:

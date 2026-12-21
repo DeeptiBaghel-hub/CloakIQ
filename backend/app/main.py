@@ -20,6 +20,7 @@ from .db import open_database
 from .extract import MAX_BINARY_FILE_BYTES, MAX_TEXT_CHARS, ExtractionError, extract_text
 from .graph import build_graph
 from .ingest import ingest, load_documents, open_store
+from .llm import make_llm
 from .retriever import PermissionAwareRetriever
 from .security import (AUDIT_ROLES, COOKIE_NAME, DEPARTMENTS, ROLE_DEPARTMENTS, TOKEN_TTL_SECONDS, Principal,
                        create_token, hash_password, normalize_roles, read_token_claims, verify_password)
@@ -78,11 +79,8 @@ def create_app(settings: Settings | None = None, *, chains: Chains | None = None
     )
     retriever = PermissionAwareRetriever(store, settings.retrieve_k)
     if chains is None:
-        if not settings.openai_api_key:
-            raise RuntimeError("OPENAI_API_KEY is not set.")
-        from langchain_openai import ChatOpenAI
-
-        chains = build_chains(ChatOpenAI(model=settings.openai_model, temperature=0, api_key=settings.openai_api_key))
+        chains = build_chains(make_llm(settings))
+        print(f"Clearance: real model {settings.openai_model!r}, embeddings {settings.embeddings!r}", flush=True)
     graph = build_graph(retriever, chains, max_rewrites=settings.max_rewrites,
                         max_regenerations=settings.max_regenerations)
     if settings.seed_demo_users and db.user_count() == 0:
@@ -327,6 +325,9 @@ def create_app(settings: Settings | None = None, *, chains: Chains | None = None
     def chat(body: ChatBody, principal: Principal = Depends(active_user)):
         if db.count_recent_questions(principal.email) >= settings.rate_limit_per_hour:
             return JSONResponse(status_code=429, content={"detail": "Hourly question limit reached. Try again later."})
+        if settings.daily_question_limit > 0 and db.count_all_recent_questions(86400) >= settings.daily_question_limit:
+            return JSONResponse(status_code=429, content={
+                "detail": "This deployment's daily question limit has been reached. Please try again tomorrow."})
 
         def events():
             for event in stream_answer(graph, principal, body.question.strip(), db):
