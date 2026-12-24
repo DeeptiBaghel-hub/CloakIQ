@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useAuth } from '../AuthContext.jsx';
+import PasswordField from './PasswordField.jsx';
 
 export default function ChangePassword() {
   const { changePassword, user } = useAuth();
@@ -35,21 +36,34 @@ export default function ChangePassword() {
       <form className="document-form" onSubmit={submit}>
         <h1 className="page-title">{user.mustChangePassword ? 'Set your password' : 'Change password'}</h1>
         {user.mustChangePassword && <p className="muted lede">Change your temporary password to continue.</p>}
-        <div className="field">
-          <label htmlFor="current-password">Current password</label>
-          <input id="current-password" type="password" autoComplete="current-password" value={currentPassword}
-            onChange={(event) => setCurrentPassword(event.target.value)} required />
-        </div>
-        <div className="field">
-          <label htmlFor="new-password">New password (at least 12 characters)</label>
-          <input id="new-password" type="password" autoComplete="new-password" minLength={12} maxLength={200}
-            value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required />
-        </div>
-        <div className="field">
-          <label htmlFor="confirm-password">Confirm new password</label>
-          <input id="confirm-password" type="password" autoComplete="new-password" minLength={12} maxLength={200}
-            value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required />
-        </div>
+        <PasswordField
+          id="current-password"
+          label="Current password"
+          value={currentPassword}
+          onChange={(event) => setCurrentPassword(event.target.value)}
+          autoComplete="current-password"
+          required
+        />
+        <PasswordField
+          id="new-password"
+          label="New password (at least 12 characters)"
+          value={newPassword}
+          onChange={(event) => setNewPassword(event.target.value)}
+          autoComplete="new-password"
+          minLength={12}
+          maxLength={200}
+          required
+        />
+        <PasswordField
+          id="confirm-password"
+          label="Confirm new password"
+          value={confirmation}
+          onChange={(event) => setConfirmation(event.target.value)}
+          autoComplete="new-password"
+          minLength={12}
+          maxLength={200}
+          required
+        />
         {error && <p className="form-error" role="alert">{error}</p>}
         <button className="btn" disabled={busy}>{busy ? 'Saving…' : 'Change password'}</button>
       </form>

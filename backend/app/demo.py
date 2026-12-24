@@ -31,7 +31,7 @@ def build_demo_chains() -> Chains:
             relevant=[
                 index
                 for index, document in enumerate(documents, 1)
-                if len(question_words & _words(document.page_content)) >= 2
+                if len(question_words & _words(document.page_content)) >= 4
             ]
         )
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useAuth } from '../AuthContext.jsx';
 import { DEMO_ACCOUNTS, DEMO_PASSWORD } from '../constants.js';
 import ModeBanner from './ModeBanner.jsx';
+import PasswordField from './PasswordField.jsx';
 import ThemeToggle from './ThemeToggle.jsx';
 
 // Demo accounts only exist when the backend seeds them (SEED_DEMO_USERS=1), so a production build hides
@@ -67,10 +68,14 @@ export default function Login() {
             <label htmlFor="email">Email</label>
             <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required />
           </div>
-          <div className="field">
-            <label htmlFor="password">Password</label>
-            <input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
-          </div>
+          <PasswordField
+            id="password"
+            label="Password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+            required
+          />
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="btn wide" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
         </form>
