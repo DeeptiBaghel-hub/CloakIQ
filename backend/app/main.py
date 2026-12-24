@@ -80,13 +80,13 @@ def create_app(settings: Settings | None = None, *, chains: Chains | None = None
     retriever = PermissionAwareRetriever(store, settings.retrieve_k)
     if chains is None:
         chains = build_chains(make_llm(settings))
-        print(f"Clearance: real model {settings.openai_model!r}, embeddings {settings.embeddings!r}", flush=True)
+        print(f"CloakIQ: real model {settings.openai_model!r}, embeddings {settings.embeddings!r}", flush=True)
     graph = build_graph(retriever, chains, max_rewrites=settings.max_rewrites,
                         max_regenerations=settings.max_regenerations)
     if settings.seed_demo_users and db.user_count() == 0:
         seed_demo_users(db, settings)
 
-    app = FastAPI(title="Clearance", docs_url=None, redoc_url=None)
+    app = FastAPI(title="CloakIQ", docs_url=None, redoc_url=None)
     app.state.db, app.state.graph, app.state.retriever, app.state.store = db, graph, retriever, store
 
     failures: dict[str, deque] = {}  # failed sign-ins per email, last 15 minutes (only emails that failed)

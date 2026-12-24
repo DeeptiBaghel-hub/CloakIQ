@@ -16,7 +16,7 @@ export const ROLE_DEPARTMENTS = {
 export const ROLE_LABEL = { employee: 'Employee', hr: 'HR', finance: 'Finance', admin: 'Admin' };
 export const TENANT_LABEL = { acme: 'Acme', globex: 'Globex' };
 
-// [question, outside your clearance?]  The restricted ones demonstrate the permission boundary.
+// [question, outside your access?]  The restricted ones demonstrate the permission boundary.
 export const EXAMPLES = {
   employee: [
     ['How many days of paid time off do I get?', false],

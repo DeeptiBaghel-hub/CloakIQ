@@ -42,10 +42,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    document.title = route === 'audit' ? 'Audit log · Clearance'
-      : route === 'documents' ? 'Documents · Clearance'
-        : route === 'team' ? 'Team · Clearance'
-          : route === 'password' ? 'Change password · Clearance' : 'Clearance';
+    document.title = route === 'audit' ? 'Audit log · CloakIQ'
+      : route === 'documents' ? 'Documents · CloakIQ'
+        : route === 'team' ? 'Team · CloakIQ'
+          : route === 'password' ? 'Change password · CloakIQ' : 'CloakIQ';
   }, [route]);
 
   if (loading) return <Splash />;
@@ -58,7 +58,7 @@ export default function App() {
   return (
     <div className="shell">
       <header className="topbar">
-        <p className="wordmark">Clearance</p>
+        <p className="wordmark">CloakIQ</p>
         <nav aria-label="Main">
           {!user.mustChangePassword && <a href="#/" aria-current={page === 'chat' ? 'page' : undefined}>Ask</a>}
           {!user.mustChangePassword && user.canAudit && <a href="#/audit" aria-current={page === 'audit' ? 'page' : undefined}>Audit log</a>}

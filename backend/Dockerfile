@@ -1,4 +1,4 @@
-# Backend image (build from the repository root:  docker build -f backend/Dockerfile -t clearance-api .)
+# Backend image (build from the repository root:  docker build -f backend/Dockerfile -t cloakiq-api .)
 FROM python:3.11-slim
 
 ENV PYTHONUNBUFFERED=1 \

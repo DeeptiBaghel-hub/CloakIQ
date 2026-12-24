@@ -33,7 +33,7 @@ export default function Login() {
   return (
     <div className="auth">
       <section className="auth-intro">
-        <p className="wordmark">Clearance</p>
+        <p className="wordmark">CloakIQ</p>
         <div>
           <h1>Ask your company’s documents. Everyone only ever sees what their role allows.</h1>
           <p className="auth-lede">

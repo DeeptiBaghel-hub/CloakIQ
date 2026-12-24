@@ -38,9 +38,9 @@ with sync_playwright() as p:
 
     # ---- Alice: employee at Acme ----
     sign_in(pg,"Alice")
-    rail=pg.inner_text(".clearance")
-    check("clearance panel: Acme · Employee", "Acme · Employee" in rail)
-    check("clearance panel: General+Engineering allowed, HR+Finance no access",
+    rail=pg.inner_text(".access-panel")
+    check("access panel: Acme · Employee", "Acme · Employee" in rail)
+    check("access panel: General+Engineering allowed, HR+Finance no access",
           pg.locator(".depts li.ok").count()==2 and pg.locator(".depts li.no").count()==2 and "HR" in pg.locator(".depts li.no").first.inner_text()+pg.locator(".depts li.no").nth(1).inner_text())
     check("no Audit log link for a non-admin", pg.locator("nav >> text=Audit log").count()==0)
     pg.screenshot(path="/tmp/cshots/empty_alice.png")
@@ -77,7 +77,7 @@ with sync_playwright() as p:
     ask(pg, text="How many days of paid time off do I get?")
     t=pg.inner_text(".turn:last-of-type .answer-text")
     check("Globex employee gets Globex's number (18, not Acme's 24)", "18 days" in t and "24 days" not in t)
-    check("rail shows Globex", "Globex · Employee" in pg.inner_text(".clearance"))
+    check("rail shows Globex", "Globex · Employee" in pg.inner_text(".access-panel"))
 
     # ---- Ada (Acme admin): audit log, tenant-scoped ----
     sign_out(pg); sign_in(pg,"Ada")

@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: clearance-api
+    name: cloakiq-api
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: .

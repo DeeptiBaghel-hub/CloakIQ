@@ -5,10 +5,10 @@ import { DEPARTMENTS, EXAMPLES, ROLE_LABEL, TENANT_LABEL } from '../constants.js
 import Answer from './Answer.jsx';
 import Trace from './Trace.jsx';
 
-function Clearance({ user }) {
+function AccessPanel({ user }) {
   return (
-    <aside className="clearance" aria-label="Your clearance">
-      <h2 className="rail-title">Your clearance</h2>
+    <aside className="access-panel" aria-label="Your document access">
+      <h2 className="rail-title">Your document access</h2>
       <p className="who">{TENANT_LABEL[user.tenant] ?? user.tenant} · {ROLE_LABEL[user.role] ?? user.role}</p>
       <ul className="depts">
         {DEPARTMENTS.map((d) => {
@@ -141,7 +141,7 @@ export default function Chat() {
           <div ref={endRef} />
         </div>
       </div>
-      <Clearance user={user} />
+      <AccessPanel user={user} />
     </div>
   );
 }

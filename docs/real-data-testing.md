@@ -1,4 +1,4 @@
-# Testing Clearance on real documents
+# Testing CloakIQ on real documents
 
 The fictional demo data proves the permission logic. This guide checks the part that matters for a real company:
 **does it find and state the right facts from real, messy documents, and does it stay quiet when the answer isn't there?**

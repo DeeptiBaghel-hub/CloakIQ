@@ -1,4 +1,4 @@
-# Clearance: permission-aware agentic RAG
+# CloakIQ: permission-aware agentic RAG
 
 [![CI](https://github.com/DeeptiBaghel-hub/clearance/actions/workflows/ci.yml/badge.svg)](https://github.com/DeeptiBaghel-hub/clearance/actions/workflows/ci.yml)
 
@@ -6,7 +6,7 @@ Ask questions about a company's internal documents and get **cited, fact-checked
 
 Built with **LangGraph** (a self-correcting agent), **Chroma locally / Neon Postgres + pgvector when `DATABASE_URL` is set**, **FastAPI** and **React**. Access rules are enforced *inside the vector search*, so a document you are not cleared for is never retrieved, graded, or put in a prompt. Every question is written to a tenant-scoped **audit log**.
 
-| Answered, with live agent trace | Refused: outside this role's clearance |
+| Answered, with live agent trace | Refused: outside this role's access |
 |---|---|
 | ![answer](docs/answered.png) | ![refusal](docs/refused.png) |
 
@@ -216,7 +216,7 @@ backend/app/       config, security (roles -> departments), db/neon (users + aud
 backend/data/      fictional documents: <company>/<name>.md with title + department (+ optional roles) front matter
 backend/tests/     138 tests, no API key needed
 backend/evals/     retrieval + access-control eval, and the whole-agent answer eval
-frontend/          React + Vite (live trace, citations, clearance panel, audit view, dark mode)
+frontend/          React + Vite (live trace, citations, access panel, audit view, dark mode)
 e2e/journey.py     browser end-to-end test
 ```
 
