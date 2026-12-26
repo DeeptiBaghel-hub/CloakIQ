@@ -296,7 +296,7 @@ class NeonVectorStore:
         if not rows:
             return
         with self._connect() as conn:
-            conn.executemany(
+            conn.cursor().executemany(
                 f"INSERT INTO {self.table} (collection, id, content, metadata, embedding) "
                 "VALUES (%s,%s,%s,%s::jsonb,%s::vector) "
                 "ON CONFLICT (collection, id) DO UPDATE SET content=EXCLUDED.content, "
