@@ -53,8 +53,8 @@ class Settings:
             retrieve_k=int(os.getenv("RETRIEVE_K", "5")),
             rate_limit_per_hour=int(os.getenv("RATE_LIMIT_PER_HOUR", "30")),
             cookie_secure=_bool("COOKIE_SECURE", False),
-            seed_demo_users=_bool("SEED_DEMO_USERS", True),
-            demo_password=os.getenv("DEMO_PASSWORD", "demo-pass-2027"),
+            seed_demo_users=_bool("SEED_DEMO_USERS", False),
+            demo_password=os.getenv("DEMO_PASSWORD", ""),
             database_url=os.getenv("DATABASE_URL") or None,
             vector_dimensions=int(os.getenv(
                 "VECTOR_DIMENSIONS", "1536" if embeddings == "openai" else "1024"

@@ -4,7 +4,14 @@ import pytest
 
 from app.bootstrap_admin import provision_admin
 from app.db import Database
+from app.seed import seed_demo_users
 from app.security import verify_password
+
+
+def test_demo_seeding_requires_an_explicit_password(settings, tmp_path):
+    settings = replace(settings, demo_password="")
+    with pytest.raises(RuntimeError, match="DEMO_PASSWORD"):
+        seed_demo_users(Database(tmp_path / "demo.db"), settings)
 
 
 def test_bootstrap_provisions_only_the_first_tenant_admin(settings, tmp_path):

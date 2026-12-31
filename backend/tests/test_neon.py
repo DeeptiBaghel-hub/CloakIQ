@@ -131,6 +131,43 @@ def test_ingest_restores_uploaded_chunks_from_persistent_document_rows(settings,
     assert results[0].metadata["source"] == "acme/uploads/persisted-doc.md"
 
 
+def test_ingest_replaces_changed_chunks_and_removes_deleted_sources(settings, tmp_path):
+    data_dir = tmp_path / "data"
+    tenant_dir = data_dir / "acme"
+    tenant_dir.mkdir(parents=True)
+    document = tenant_dir / "policy.md"
+    document.write_text(
+        "---\ntitle: Policy\ndepartment: general\n---\n\nThe old policy is valid.",
+        encoding="utf-8",
+    )
+    settings = replace(
+        settings,
+        data_dir=data_dir,
+        db_path=tmp_path / "db" / "app.db",
+        chroma_dir=tmp_path / "chroma",
+    )
+    store = open_store(settings, HashingEmbeddings())
+
+    _, first_count = ingest(settings, store)
+    document.write_text(
+        "---\ntitle: Policy\ndepartment: general\n---\n\nThe revised policy is valid.",
+        encoding="utf-8",
+    )
+    _, changed_count = ingest(settings, store)
+    changed = store.get(include=["documents", "metadatas"])
+
+    assert first_count == 1
+    assert changed_count == 1
+    assert changed["documents"] == ["The revised policy is valid."]
+    assert changed["metadatas"][0]["source"] == "acme/policy.md"
+
+    document.unlink()
+    _, deleted_count = ingest(settings, store)
+
+    assert deleted_count == 0
+    assert store.get()["ids"] == []
+
+
 def test_an_existing_sqlite_database_gains_the_roles_column_without_losing_documents(tmp_path):
     import sqlite3
 

@@ -1,6 +1,9 @@
 # CloakIQ: permission-aware agentic RAG
 
-[![CI](https://github.com/DeeptiBaghel-hub/clearance/actions/workflows/ci.yml/badge.svg)](https://github.com/DeeptiBaghel-hub/clearance/actions/workflows/ci.yml)
+[![CI](https://github.com/DeeptiBaghel-hub/CloakIQ/actions/workflows/ci.yml/badge.svg)](https://github.com/DeeptiBaghel-hub/CloakIQ/actions/workflows/ci.yml)
+
+**Live demo:** [https://cloak-iq.vercel.app](https://cloak-iq.vercel.app)
+**Recruiter walkthrough:** [docs/recruiter-demo.md](docs/recruiter-demo.md)
 
 Ask questions about a company's internal documents and get **cited, fact-checked answers, where each person only ever sees what their role allows.**
 
@@ -107,7 +110,7 @@ The corpus is 41 fictional documents (28 Acme, 13 Globex) and 62 questions: 41 a
 cd backend
 python -m evals.run_retrieval                  # search + permissions only, free (add --embeddings openai for real embeddings)
 python -m evals.run_answers --mode demo        # the whole agent with the scripted model, free (what CI runs)
-python -m evals.run_answers --mode openai --report docs/eval-gpt-4o-mini.md   # real model: needs OPENAI_API_KEY
+python -m evals.run_answers --mode openai --report docs/eval-groq.md   # real model: needs OPENAI_API_KEY
 ```
 
 To run the same checks on **your own PDFs and Word files**, see [docs/real-data-testing.md](docs/real-data-testing.md) (`python -m app.convert` turns them into documents, and `--data-dir` / `--dataset` point the evals at them).
@@ -116,7 +119,7 @@ To run the same checks on **your own PDFs and Word files**, see [docs/real-data-
 |---|---|
 | Retrieval, offline embeddings | right document in the top 5 for 41 / 41 answerable questions; 0 / 17 leaks; 0 cross-company results |
 | Whole agent, scripted demo model ([report](docs/eval-demo-model.md)) | 39 / 41 answered correctly with the right citation; **0 / 17 leaks**; 13 / 17 restricted questions refused outright; only 2 / 4 unanswerable questions declined (the scripted model sometimes answers from loosely related text, which is exactly what this check exists to catch) |
-| Whole agent, real model (`gpt-4o-mini`) | **Not run yet.** Run the command above and commit the report it writes; then add the numbers here. |
+| Whole agent, real model (`openai/gpt-oss-120b` through Groq) | **Not run yet.** Run the command above against the configured Groq endpoint and add the report/metrics here. |
 
 The answer checks are automatic string checks (right document cited, every number from the expected text present), so they work as a regression gate rather than a judgement of answer quality. The scripted model is deterministic and only imitates an LLM, so its numbers say nothing about real-model quality.
 
@@ -126,11 +129,24 @@ The answer checks are automatic string checks (right document cited, every numbe
 
 ```bash
 cd backend
-python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt
+python3 -m venv .venv && source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
 cp .env.example .env     # set OPENAI_API_KEY and JWT_SECRET (see the file for how to generate one)
 uvicorn app.main:create_app --factory --reload --port 8000
 ```
+
+On Windows, use the Python launcher if `python` is not installed or not on `PATH`:
+
+```powershell
+cd backend
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.txt
+Copy-Item .env.example .env
+python -m uvicorn app.main:create_app --factory --reload --port 8000
+```
+
+The project supports Python 3.11 and 3.12. Use `py -0p` (PowerShell) to list installed Python runtimes if needed.
 
 **Frontend** (Node 22), in another terminal:
 
@@ -140,7 +156,9 @@ npm install
 npm run dev              # http://localhost:5173 (proxies /api to port 8000)
 ```
 
-**Demo accounts** (password `demo-pass-2027`; set `SEED_DEMO_USERS=0` for a real deployment). `npm run dev` shows them on the sign-in page; a production build hides them unless you build with `VITE_SHOW_DEMO_ACCOUNTS=1` (and `VITE_DEMO_PASSWORD=<your DEMO_PASSWORD>` if you changed the password):
+**Demo accounts** (set `SEED_DEMO_USERS=1` and choose a non-empty `DEMO_PASSWORD`; set `SEED_DEMO_USERS=0` for a real deployment). `npm run dev` shows them on the sign-in page; a production build hides them unless you build with `VITE_SHOW_DEMO_ACCOUNTS=1` and `VITE_DEMO_PASSWORD=<your DEMO_PASSWORD>`.
+
+Demo seeding is disabled by default. To enable it locally, set `SEED_DEMO_USERS=1` and provide a non-empty `DEMO_PASSWORD`; do not enable demo accounts on a real organization deployment. The public demo uses fictional data and shared accounts for evaluation only.
 
 | Account | Company | Role | Can read |
 |---|---|---|---|
@@ -167,13 +185,15 @@ The command prompts for a password and requires at least 12 characters. The firs
 
 For a real organization, disable demo users (`SEED_DEMO_USERS=0`) and provision the initial admin against the same production database. With Neon, set `DATABASE_URL` in the trusted shell so `python -m app.bootstrap_admin` writes to the hosted database; without it, the command only writes to local SQLite.
 
+Local SQLite and Chroma persistence are suitable for development and single-instance use. Production deployments that need durable shared state or horizontal scaling should use Neon/PostgreSQL with `DATABASE_URL`; SQLite file state is not shared across instances.
+
 No OpenAI key yet? Run the whole stack with a scripted stand-in model (real app, fake LLM, for trying the interface only): `cd backend && uvicorn e2e_server:app --app-dir tests --port 8000`.
 
 ## Deploy it for real (real model, free hosting)
 
-The checked-in [render.yaml](render.yaml) runs the **real model** (`gpt-4o-mini` with `text-embedding-3-small`), not the scripted one. Hosting is free (Neon, Render, Vercel); you pay only OpenAI, which for a portfolio-sized project is cents. Each question makes about four small model calls, so expect roughly a tenth of a cent to a cent per question (check OpenAI's current prices).
+The checked-in [render.yaml](render.yaml) runs the **real model** through Groq Cloud (`openai/gpt-oss-120b`) with offline deterministic hashing embeddings, not the scripted one. Hosting and model costs depend on the provider and hosting plans you use; check the current Groq Cloud and Render pricing. Each question makes several model calls, so usage can vary by provider and model.
 
-**Cost protection is built in.** `RATE_LIMIT_PER_HOUR` (30) limits each person, `DAILY_QUESTION_LIMIT` (200) limits the whole deployment per rolling 24 hours, and the OpenAI key lives only on the server. Also set a **monthly spending limit** in your OpenAI account dashboard as a last line of defence.
+**Cost protection is built in.** `RATE_LIMIT_PER_HOUR` (30) limits each person and `DAILY_QUESTION_LIMIT` (200) limits the whole deployment per rolling 24 hours. The Groq API key lives only on the server. Also set usage limits in your Groq Cloud account dashboard as a last line of defence.
 
 1. **Database.** Create a Neon project (the Free plan has no credit card requirement and includes `pgvector`; see [Neon pricing](https://neon.com/pricing)). Copy the **pooled** connection string. Keep it secret: never commit it or put it in Vercel.
 2. **Create your private company account** from your own computer, pointed at that database. There is no public signup, so this is how the first admin exists:
@@ -185,7 +205,7 @@ The checked-in [render.yaml](render.yaml) runs the **real model** (`gpt-4o-mini`
    ```
 
    Choose a password of 12+ characters; you must change it at first sign-in. The tenant is a lowercase company id.
-3. **Backend.** Create a Render **Blueprint** from this repository. In the dashboard set `OPENAI_API_KEY` and `DATABASE_URL`. When it is live, open `https://<your-service>.onrender.com/api/ready`: it must show `"llmMode":"openai"`.
+3. **Backend.** Create a Render **Blueprint** from this repository. In the dashboard set `OPENAI_API_KEY` to your Groq Cloud API key and set `DATABASE_URL` to your Neon connection string. [render.yaml](render.yaml) configures `OPENAI_BASE_URL=https://api.groq.com/openai/v1`, `OPENAI_MODEL=openai/gpt-oss-120b`, `EMBEDDINGS=hashing`, and `VECTOR_DIMENSIONS=1024`. The application uses the generic `OPENAI_*` variable names because Groq exposes an OpenAI-compatible API. When it is live, open `https://<your-service>.onrender.com/api/ready`: it must show `"llmMode":"openai"`.
 4. **Website.** Replace `YOUR-RENDER-SERVICE.onrender.com` in [frontend/vercel.json](frontend/vercel.json) (and the root [vercel.json](vercel.json)) with your Render hostname, commit, and push. Import the repository into Vercel with `frontend` as the root directory. Do not set any `VITE_` variable for a private deployment.
 5. **Use it.** Sign in, change your password, open **Documents** and upload your real PDFs or Word files, then ask real questions. Use **Team** to create accounts for other people: the app shows a one-time temporary password that you share securely, and they must change it at first sign-in. There is no email sending.
 6. **Measure it.** Follow [docs/real-data-testing.md](docs/real-data-testing.md), then commit the report it writes and put the real numbers in the Evaluation table above.
@@ -222,7 +242,7 @@ e2e/journey.py     browser end-to-end test
 
 ## Honest limitations
 
-- **Not yet run against a live OpenAI model.** Control flow, permissions, API, and UI are tested, and the real-model code path is exercised end to end against a local stand-in for the OpenAI API; but the *quality* of the prompts and of the LLM grader and fact-checker on a real model is not measured. `python -m evals.run_answers --mode openai --report docs/eval-gpt-4o-mini.md` measures it in one command; until that report is committed, treat real-model quality as unmeasured.
+- **Not yet run against the configured live Groq model.** Control flow, permissions, API, and UI are tested, and the real-model code path is exercised end to end against a local stand-in for an OpenAI-compatible API; but the quality of the prompts and of the LLM grader and fact-checker on Groq is not measured. `python -m evals.run_answers --mode openai --report docs/eval-groq.md` measures it when pointed at Groq; until that report is committed, treat real-model quality as unmeasured.
 - **The corpus is small and fictional** (41 short documents), and the offline embeddings only capture word overlap. The eval is a regression gate, not a benchmark.
 - **Access is by department plus an optional per-document role list.** Roles are fixed (employee, HR, finance, admin); there are no groups, per-user grants or document owners.
 - **File extraction is text-only.** Scanned PDFs (images of text) are refused because OCR is not supported; two-column layouts, tables, headers and footers come out as plain text and may be jumbled; page numbers are not kept, so citations name the document, not the page. Always read the extraction preview.

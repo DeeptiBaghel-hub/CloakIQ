@@ -149,10 +149,45 @@ def ingest(
         for chunk in chunks
     }
     ids = list(by_id)
-    if not ids:
-        return store, 0
-    existing = set(store.get(ids=ids)["ids"])
-    missing_ids = [doc_id for doc_id in ids if doc_id not in existing]
+    existing = store.get(include=["documents", "metadatas"])
+    existing_ids = existing.get("ids", [])
+    existing_documents = existing.get("documents", [])
+    existing_metadatas = existing.get("metadatas", [])
+
+    existing_by_id = {
+        existing_id: (existing_documents[i], existing_metadatas[i])
+        for i, existing_id in enumerate(existing_ids)
+    }
+    desired_sources: dict[str, set[str]] = {}
+    for doc_id, chunk in by_id.items():
+        desired_sources.setdefault(chunk.metadata["source"], set()).add(doc_id)
+
+    existing_sources: dict[str, set[str]] = {}
+    for existing_id, (_, metadata) in existing_by_id.items():
+        source = metadata.get("source") if metadata else None
+        if source:
+            existing_sources.setdefault(source, set()).add(existing_id)
+
+    stale_ids: set[str] = set()
+    for source, existing_source_ids in existing_sources.items():
+        if source not in desired_sources:
+            stale_ids.update(existing_source_ids)
+            continue
+        desired_source_ids = desired_sources[source]
+        if existing_source_ids != desired_source_ids:
+            stale_ids.update(existing_source_ids)
+            continue
+        for doc_id in desired_source_ids:
+            existing_document, existing_metadata = existing_by_id[doc_id]
+            desired = by_id[doc_id]
+            if existing_document != desired.page_content or existing_metadata != desired.metadata:
+                stale_ids.update(existing_source_ids)
+                break
+
+    if stale_ids:
+        store.delete(ids=list(stale_ids))
+
+    missing_ids = [doc_id for doc_id in ids if doc_id not in existing_by_id or doc_id in stale_ids]
     missing_documents = [by_id[doc_id] for doc_id in missing_ids]
     if missing_documents:
         store.add_documents(missing_documents, ids=missing_ids)

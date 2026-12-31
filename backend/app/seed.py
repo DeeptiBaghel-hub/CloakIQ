@@ -14,6 +14,8 @@ DEMO_USERS = [
 
 
 def seed_demo_users(db: Database, settings: Settings) -> None:
+    if not settings.demo_password:
+        raise RuntimeError("DEMO_PASSWORD must be set when SEED_DEMO_USERS=1.")
     password_hash = hash_password(settings.demo_password)
     for email, name, tenant, role in DEMO_USERS:
         db.upsert_user(email, name, tenant, role, password_hash)

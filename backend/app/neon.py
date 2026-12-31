@@ -304,21 +304,38 @@ class NeonVectorStore:
                 rows,
             )
 
-    def get(self, ids: list[str] | None = None, limit: int | None = None) -> dict[str, list[str]]:
+    def get(
+        self, ids: list[str] | None = None, limit: int | None = None, include: list[str] | None = None
+    ) -> dict[str, list[Any]]:
         if ids is not None:
             if not ids:
                 return {"ids": []}
-            sql = f"SELECT id FROM {self.table} WHERE collection = %s AND id = ANY(%s)"
+            columns = ["id"]
+            if include and "documents" in include:
+                columns.append("content")
+            if include and "metadatas" in include:
+                columns.append("metadata")
+            sql = f"SELECT {', '.join(columns)} FROM {self.table} WHERE collection = %s AND id = ANY(%s)"
             params: list[Any] = [self.collection_name, ids]
         else:
-            sql = f"SELECT id FROM {self.table} WHERE collection = %s"
+            columns = ["id"]
+            if include and "documents" in include:
+                columns.append("content")
+            if include and "metadatas" in include:
+                columns.append("metadata")
+            sql = f"SELECT {', '.join(columns)} FROM {self.table} WHERE collection = %s"
             params = [self.collection_name]
         if limit is not None:
             sql += " LIMIT %s"
             params.append(limit)
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
-        return {"ids": [row["id"] for row in rows]}
+        result: dict[str, list[Any]] = {"ids": [row["id"] for row in rows]}
+        if include and "documents" in include:
+            result["documents"] = [row["content"] for row in rows]
+        if include and "metadatas" in include:
+            result["metadatas"] = [row["metadata"] for row in rows]
+        return result
 
     def count(self) -> int:
         with self._connect() as conn:
@@ -328,8 +345,17 @@ class NeonVectorStore:
             ).fetchone()
         return row["count"]
 
-    def delete(self, where: dict | None = None) -> None:
+    def delete(self, where: dict | None = None, ids: list[str] | None = None) -> None:
         if where is None:
+            if ids is not None:
+                if not ids:
+                    return
+                with self._connect() as conn:
+                    conn.execute(
+                        f"DELETE FROM {self.table} WHERE collection = %s AND id = ANY(%s)",
+                        (self.collection_name, ids),
+                    )
+                return
             with self._connect() as conn:
                 conn.execute(
                     f"DELETE FROM {self.table} WHERE collection = %s", (self.collection_name,)
