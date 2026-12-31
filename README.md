@@ -119,7 +119,7 @@ To run the same checks on **your own PDFs and Word files**, see [docs/real-data-
 |---|---|
 | Retrieval, offline embeddings | right document in the top 5 for 41 / 41 answerable questions; 0 / 17 leaks; 0 cross-company results |
 | Whole agent, scripted demo model ([report](docs/eval-demo-model.md)) | 39 / 41 answered correctly with the right citation; **0 / 17 leaks**; 13 / 17 restricted questions refused outright; only 2 / 4 unanswerable questions declined (the scripted model sometimes answers from loosely related text, which is exactly what this check exists to catch) |
-| Whole agent, real model (`openai/gpt-oss-120b` through Groq) | **Not run yet.** Run the command above against the configured Groq endpoint and add the report/metrics here. |
+| Whole agent, real model (`openai/gpt-oss-120b` through Groq) | **Attempted, but blocked by Groq rate limits.** See [docs/eval-groq.md](docs/eval-groq.md); provider errors made the 62-case result non-valid for quality measurement. |
 
 The answer checks are automatic string checks (right document cited, every number from the expected text present), so they work as a regression gate rather than a judgement of answer quality. The scripted model is deterministic and only imitates an LLM, so its numbers say nothing about real-model quality.
 
@@ -242,7 +242,7 @@ e2e/journey.py     browser end-to-end test
 
 ## Honest limitations
 
-- **Not yet run against the configured live Groq model.** Control flow, permissions, API, and UI are tested, and the real-model code path is exercised end to end against a local stand-in for an OpenAI-compatible API; but the quality of the prompts and of the LLM grader and fact-checker on Groq is not measured. `python -m evals.run_answers --mode openai --report docs/eval-groq.md` measures it when pointed at Groq; until that report is committed, treat real-model quality as unmeasured.
+- **Live Groq evaluation is blocked by provider rate limits.** Control flow, permissions, API, and UI are tested, and the real-model code path is exercised end to end against a local stand-in for an OpenAI-compatible API. The deployed 62-case attempt was interrupted after two questions by `OpenAIRateLimitError`, so the quality of the prompts and the Groq model remains unmeasured. See [docs/eval-groq.md](docs/eval-groq.md).
 - **The corpus is small and fictional** (41 short documents), and the offline embeddings only capture word overlap. The eval is a regression gate, not a benchmark.
 - **Access is by department plus an optional per-document role list.** Roles are fixed (employee, HR, finance, admin); there are no groups, per-user grants or document owners.
 - **File extraction is text-only.** Scanned PDFs (images of text) are refused because OCR is not supported; two-column layouts, tables, headers and footers come out as plain text and may be jumbled; page numbers are not kept, so citations name the document, not the page. Always read the extraction preview.
